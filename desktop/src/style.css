@@ -1,0 +1,99 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  font:
+    14px -apple-system,
+    BlinkMacSystemFont,
+    "Microsoft YaHei",
+    sans-serif;
+  color: #1b283c;
+  background: white;
+  font-variant-numeric: tabular-nums;
+}
+main {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+header,
+section,
+nav,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+}
+header,
+nav {
+  border-bottom: 1px solid #e7ebf0;
+}
+header,
+footer {
+  background: #f8fafc;
+}
+header strong {
+  font-size: 17px;
+  letter-spacing: -0.6px;
+  margin-right: 10px;
+}
+button,
+input {
+  font: inherit;
+  border-radius: 6px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+}
+input {
+  background: white;
+  border-color: #dce2eb;
+  width: 166px;
+}
+button {
+  color: #47566e;
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover {
+  background: #e9eef5;
+}
+button[aria-pressed="true"] {
+  background: #e8efff;
+  color: #2254b8;
+  font-weight: 600;
+}
+section {
+  padding-top: 16px;
+  font-size: 20px;
+  gap: 12px;
+}
+small {
+  font-size: 13px;
+}
+section > small,
+footer {
+  color: #65738a;
+}
+.space {
+  flex: 1;
+}
+.chart {
+  flex: 1;
+  min-height: 0;
+  margin: 0 8px;
+}
+footer {
+  justify-content: space-between;
+  font-size: 12px;
+  border-top: 1px solid #e7ebf0;
+}
+@media (max-width: 760px) {
+  button {
+    padding: 5px 7px;
+  }
+  nav {
+    gap: 3px;
+  }
+}

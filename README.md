@@ -1,5 +1,7 @@
 # MantaStock · 同花顺 Mac 缠论独立悬浮窗
 
+> 跨平台 2.0 Alpha 在 [desktop](desktop/README.md) 目录开发，使用 Tauri 2、Rust 和 React。下文的安装及打包命令适用于 Swift 1.x。
+
 面向 macOS 14+（Universal 双架构，原生支持 Apple Silicon 与 Intel）的轻量缠论 K 线悬浮窗应用。仅通过 macOS **辅助功能**自动跟随 **同花顺 Mac**（兼容标准版与 Pro 版，支持个股页与自选股列表点选），**无需截屏与屏幕录制权限**。
 
 ## 1.0.5 分支改动
