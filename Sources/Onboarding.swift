@@ -7,19 +7,21 @@ final class OnboardingWindowController: NSWindowController {
 
     private let axBadge = NSTextField(labelWithString: "")
     private let axBtn = NSButton(title: "去开启辅助功能", target: nil, action: nil)
-    private let primaryBtn = NSButton(title: "重启 Chan 使权限生效", target: nil, action: nil)
+    private let primaryBtn = NSButton(title: "稍后设置", target: nil, action: nil)
+    private let tipText = NSTextField(wrappingLabelWithString: "")
 
     private var timer: Timer?
 
     init() {
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 290),
+            contentRect: NSRect(x: 0, y: 0, width: 510, height: 340),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
         win.title = "MantaStock · 权限引导"
         win.isReleasedWhenClosed = false
+        win.level = .modalPanel
         win.center()
         super.init(window: win)
         buildUI(in: win)
@@ -31,7 +33,8 @@ final class OnboardingWindowController: NSWindowController {
 
     func present() {
         refreshStatus()
-        NSApp.activate(ignoringOtherApps: true)
+        window?.level = .modalPanel
+        NSApp.activate()
         window?.center()
         window?.makeKeyAndOrderFront(nil)
         startPolling()
@@ -76,7 +79,7 @@ final class OnboardingWindowController: NSWindowController {
         tipBox.fillColor = NSColor.controlAccentColor.withAlphaComponent(0.08)
         tipBox.contentViewMargins = NSSize(width: 12, height: 10)
 
-        let tipText = NSTextField(wrappingLabelWithString: "提示：授权后悬浮窗会自动跟随同花顺切换股票，无需截屏或匹配屏幕像素。")
+        tipText.preferredMaxLayoutWidth = 430
         tipText.font = .systemFont(ofSize: 11.5)
         tipText.textColor = .secondaryLabelColor
         tipText.translatesAutoresizingMaskIntoConstraints = false
@@ -90,7 +93,7 @@ final class OnboardingWindowController: NSWindowController {
             ])
         }
 
-        let revealBtn = NSButton(title: "在访达中显示 Chan.app", target: self, action: #selector(revealApp))
+        let revealBtn = NSButton(title: "在访达中定位当前应用", target: self, action: #selector(revealApp))
         revealBtn.bezelStyle = .rounded
 
         let refreshBtn = NSButton(title: "重新检测", target: self, action: #selector(refreshStatus))
@@ -106,7 +109,13 @@ final class OnboardingWindowController: NSWindowController {
         bottomBar.spacing = 8
         bottomBar.alignment = .centerY
 
-        let stack = NSStackView(views: [headerLabel, subLabel, axCard, tipBox, bottomBar])
+        let path = NSTextField(labelWithString: Bundle.main.bundlePath)
+        path.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        path.textColor = .secondaryLabelColor
+        path.isSelectable = true
+        path.lineBreakMode = .byTruncatingMiddle
+        path.toolTip = Bundle.main.bundlePath
+        let stack = NSStackView(views: [headerLabel, subLabel, axCard, tipBox, path, bottomBar])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -120,6 +129,7 @@ final class OnboardingWindowController: NSWindowController {
             stack.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -18),
             axCard.widthAnchor.constraint(equalTo: stack.widthAnchor),
             tipBox.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            path.widthAnchor.constraint(equalTo: stack.widthAnchor),
             bottomBar.widthAnchor.constraint(equalTo: stack.widthAnchor),
             subLabel.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
@@ -190,16 +200,19 @@ final class OnboardingWindowController: NSWindowController {
 
         if axOK {
             headerLabel.stringValue = "权限已就绪"
-            subLabel.stringValue = "悬浮窗已开始自动跟随同花顺当前股票渲染缠论 K 线。"
+            subLabel.stringValue = "系统已允许这份应用读取同花顺的选股。"
+            tipText.stringValue = "授权已生效，可以关闭此窗口。开启跟随时，切换同花顺个股即可更新图表。"
             primaryBtn.title = "完成并关闭"
         } else {
-            headerLabel.stringValue = "Chan 权限引导"
-            subLabel.stringValue = "仅需开启「辅助功能」权限，即可自动跟随同花顺当前股票并在独立悬浮窗中渲染缠论 K 线。"
-            primaryBtn.title = "重启 Chan 使权限生效"
+            headerLabel.stringValue = "MantaStock 权限引导"
+            subLabel.stringValue = "系统尚未授权下方路径中的应用。开启后会自动检测，无需反复重启。"
+            tipText.stringValue = "如果开关已经打开，请在辅助功能列表中选中本应用，点「−」移除旧条目，再点「＋」添加下方路径中的应用并开启。其他应用无需改动。"
+            primaryBtn.title = "稍后设置"
         }
     }
 
     @objc private func openAccessibility() {
+        window?.level = .normal
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
@@ -207,19 +220,11 @@ final class OnboardingWindowController: NSWindowController {
     }
 
     @objc private func revealApp() {
+        window?.level = .normal
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
 
     @objc private func primaryAction() {
-        if AXIsProcessTrusted() {
-            window?.close()
-            return
-        }
-        let bundlePath = Bundle.main.bundlePath
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        task.arguments = ["-n", bundlePath]
-        try? task.run()
-        NSApp.terminate(nil)
+        window?.close()
     }
 }

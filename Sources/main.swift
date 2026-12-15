@@ -6,21 +6,6 @@ func attr(_ e: AXUIElement, _ key: String) -> CFTypeRef? {
     return value
 }
 
-func symbol(_ text: String) -> String? {
-    for raw in text.split(whereSeparator: { $0.isWhitespace || $0 == "(" || $0 == ")" || $0 == "（" || $0 == "）" }) {
-        let word = String(raw)
-        if word.hasPrefix("HK"), let i = Int(word.dropFirst(2)), (1...99999).contains(i) {
-            return String(format: "hk%05d", i)
-        }
-        if word.count == 6, word.allSatisfy(\.isNumber), let first = word.first {
-            if "65".contains(first) { return "sh" + word }
-            if "031".contains(first) { return "sz" + word }
-            if "84".contains(first) || word.hasPrefix("920") { return "bj" + word }
-        }
-    }
-    return nil
-}
-
 private let logURL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Logs/Chan.log")
 
@@ -51,18 +36,28 @@ private func isTonghuashunApp(_ app: NSRunningApplication) -> Bool {
 }
 
 /// Reads the currently displayed or selected stock code from Tonghuashun Mac (any edition, even if not frontmost).
-func detectTonghuashunCode() -> (code: String?, reason: String) {
+@MainActor
+func detectTonghuashunCode() async -> (code: String?, reason: String) {
     let candidates = NSWorkspace.shared.runningApplications.filter(isTonghuashunApp)
     // Prefer frontmost Tonghuashun if multiple exist.
     guard let app = candidates.first(where: { $0.isActive }) ?? candidates.first else {
         return (nil, "同花顺未运行")
     }
-    let root = AXUIElementCreateApplication(app.processIdentifier)
+    return await readSelection(pid: app.processIdentifier)
+}
+
+// Nonisolated async work keeps synchronous Accessibility IPC off the UI thread.
+private func readSelection(pid: pid_t) async -> (code: String?, reason: String) {
+    let root = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(root, 0.4)
     let winObj = attr(root, "AXFocusedWindow") ?? attr(root, "AXMainWindow") ?? (attr(root, "AXWindows") as? [AXUIElement])?.first
-    guard let winObj else {
+    guard let winObj, CFGetTypeID(winObj) == AXUIElementGetTypeID() else {
         return (nil, "未找到同花顺窗口")
     }
 
+    let window = winObj as! AXUIElement
+    let titleCode = (attr(window, "AXTitle") as? String).flatMap(symbol)
+    var focusedCode: String?
     var code: String?
     var tableCode: String?
 
@@ -82,18 +77,20 @@ func detectTonghuashunCode() -> (code: String?, reason: String) {
     }
 
     func visit(_ e: AXUIElement, _ depth: Int) {
-        if depth > 11 { return }
+        if depth > 11 || focusedCode != nil { return }
         let role = attr(e, "AXRole") as? String
         if role == "AXToolbar" { return }
 
         if role == "AXTable" || role == "AXOutline" {
-            if tableCode == nil, let selectedRows = attr(e, "AXSelectedRows") as? [AXUIElement], let row = selectedRows.first {
-                tableCode = extractSymbolFromElement(row, 0)
+            if let row = (attr(e, "AXSelectedRows") as? [AXUIElement])?.first,
+               let selected = extractSymbolFromElement(row, 0) {
+                if attr(e, "AXFocused") as? Bool == true { focusedCode = selected }
+                if tableCode == nil { tableCode = selected }
             }
             return
         }
 
-        if role == "AXStaticText",
+        if code == nil, role == "AXStaticText",
            let t = attr(e, "AXValue") as? String,
            let ticker = symbol(t) {
             code = ticker
@@ -114,35 +111,18 @@ func detectTonghuashunCode() -> (code: String?, reason: String) {
             visit(child, depth + 1)
         }
     }
-    visit(winObj as! AXUIElement, 0)
-    if let finalCode = code ?? tableCode {
+    visit(window, 0)
+    if let finalCode = focusedCode ?? titleCode ?? code ?? tableCode {
         return (finalCode, "ok")
     }
     return (nil, "请切换到个股页或选中自选股")
 }
 
-private struct CacheKey: Hashable {
-    let code: String
-    let period: KlinePeriod
-}
-
-private struct CachedSeries {
-    let fetchedAt: Date
-    let name: String
-    let bars: [Bar]
-    let adjusted: Bool
-    var strict: Bool
-    var pivots: [Pivot]
-    var zoneList: [Zone]
-    var signalList: [Signal]
-    var alert: LiveAlert?
-}
-
 @MainActor
 class App: NSObject, NSApplicationDelegate {
     let status = NSMenuItem()
-    let pinMenuItem = NSMenuItem(title: "允许被其他窗口覆盖", action: #selector(toggleAllowCover(_:)), keyEquivalent: "")
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let pinMenuItem = NSMenuItem(title: "置顶悬浮窗", action: #selector(togglePinned(_:)), keyEquivalent: "")
+    lazy var item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let appMenu = NSMenu()
     let chartWindow = ChartWindowController()
     private lazy var onboarding = OnboardingWindowController()
@@ -151,47 +131,44 @@ class App: NSObject, NSApplicationDelegate {
     var period: KlinePeriod = .day
     var strictMode = false
     private var currentCode: String?
-    private var lastRenderedKey: (code: String, period: KlinePeriod, strict: Bool, count: Int)?
-    private var cache = [CacheKey: CachedSeries]()
+    private let loader = SeriesLoader()
+    private var displayed: (key: SeriesKey, series: FeedSeries)?
+    private var misses = 0
+    private var selectionGeneration = 0
 
-    private func makeMenuBarIcon() -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
-            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            var t = CGAffineTransform.identity
-            t = t.translatedBy(x: rect.midX + 0.5, y: rect.midY + 0.5)
-            t = t.rotated(by: -40.0 * .pi / 180.0)
-            t = t.scaledBy(x: rect.width * 0.96, y: rect.height * 0.96)
-
-            let body = CGMutablePath()
-            body.move(to: CGPoint(x: -0.055, y: 0.265))
-            body.addCurve(to: CGPoint(x: -0.095, y: 0.375), control1: CGPoint(x: -0.065, y: 0.32), control2: CGPoint(x: -0.085, y: 0.36))
-            body.addCurve(to: CGPoint(x: -0.145, y: 0.255), control1: CGPoint(x: -0.125, y: 0.355), control2: CGPoint(x: -0.140, y: 0.30))
-            body.addCurve(to: CGPoint(x: -0.455, y: 0.03), control1: CGPoint(x: -0.255, y: 0.21), control2: CGPoint(x: -0.395, y: 0.125))
-            body.addCurve(to: CGPoint(x: 0.0, y: -0.185), control1: CGPoint(x: -0.30, y: -0.045), control2: CGPoint(x: -0.12, y: -0.095))
-            body.addCurve(to: CGPoint(x: 0.455, y: 0.03), control1: CGPoint(x: 0.12, y: -0.095), control2: CGPoint(x: 0.30, y: -0.045))
-            body.addCurve(to: CGPoint(x: 0.145, y: 0.255), control1: CGPoint(x: 0.395, y: 0.125), control2: CGPoint(x: 0.255, y: 0.21))
-            body.addCurve(to: CGPoint(x: 0.095, y: 0.375), control1: CGPoint(x: 0.140, y: 0.30), control2: CGPoint(x: 0.125, y: 0.355))
-            body.addCurve(to: CGPoint(x: 0.055, y: 0.265), control1: CGPoint(x: 0.085, y: 0.36), control2: CGPoint(x: 0.065, y: 0.32))
-            body.addQuadCurve(to: CGPoint(x: -0.055, y: 0.265), control: CGPoint(x: 0.0, y: 0.245))
-            body.closeSubpath()
-
-            let tail = CGMutablePath()
-            tail.move(to: CGPoint(x: 0.0, y: -0.185))
-            tail.addCurve(to: CGPoint(x: 0.032, y: -0.46), control1: CGPoint(x: -0.006, y: -0.30), control2: CGPoint(x: 0.008, y: -0.39))
-
-            if let b = body.copy(using: &t), let tl = tail.copy(using: &t) {
-                ctx.addPath(b)
-                ctx.addPath(tl)
-                ctx.setStrokeColor(NSColor.black.cgColor)
-                ctx.setLineWidth(1.35)
-                ctx.setLineCap(.round)
-                ctx.setLineJoin(.round)
-                ctx.strokePath()
+    private func configureMenus() {
+        item.autosaveName = "MantaStockChart"
+        item.isVisible = true
+        if let button = item.button {
+            if let icon = NSImage(systemSymbolName: "chart.xyaxis.line", accessibilityDescription: "MantaStock") {
+                icon.isTemplate = true
+                button.image = icon
+            } else {
+                button.title = "K"
             }
-            return true
+            button.toolTip = "MantaStock · 缠论悬浮窗"
         }
-        image.isTemplate = true
-        return image
+
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "开发版"
+        let aboutTitle = "关于 MantaStock  \(version)"
+        let app = NSMenu()
+        for menu in [app, appMenu] {
+            menu.addItem(withTitle: aboutTitle, action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "").target = NSApp
+            menu.addItem(.separator())
+        }
+        let main = NSMenu()
+        main.addItem(withTitle: "MantaStock", action: nil, keyEquivalent: "").submenu = app
+        app.addItem(withTitle: "在当前屏幕居中显示 K 线", action: #selector(showChart), keyEquivalent: "1").target = self
+        app.addItem(withTitle: "权限引导…", action: #selector(showOnboarding), keyEquivalent: "").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: "隐藏 MantaStock", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "退出 MantaStock", action: #selector(quit), keyEquivalent: "q").target = self
+        let windows = NSMenu(title: "窗口")
+        main.addItem(withTitle: "窗口", action: nil, keyEquivalent: "").submenu = windows
+        windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        NSApp.mainMenu = main
+        NSApp.windowsMenu = windows
     }
 
     private func promptMoveToApplicationsIfNeeded() -> Bool {
@@ -206,12 +183,9 @@ class App: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "暂不移动")
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
 
-        let dst = URL(fileURLWithPath: "/Applications/MantaStock.app")
+        let dst = URL(fileURLWithPath: "/Applications").appendingPathComponent(Bundle.main.bundleURL.lastPathComponent)
         let fm = FileManager.default
         do {
-            if fm.fileExists(atPath: dst.path) {
-                try fm.removeItem(at: dst)
-            }
             try fm.copyItem(at: Bundle.main.bundleURL, to: dst)
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -228,21 +202,19 @@ class App: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         if promptMoveToApplicationsIfNeeded() { return }
-        if let btn = item.button {
-            btn.image = makeMenuBarIcon()
-            btn.title = ""
-            btn.toolTip = "MantaStock · 缠论悬浮窗"
-        }
+        configureMenus()
+        loader.onEvent = { [weak self] event in self?.handleSeries(event) }
         appMenu.addItem(status)
         appMenu.addItem(.separator())
 
         pinMenuItem.target = self
-        pinMenuItem.state = chartWindow.isPinned ? .off : .on
+        pinMenuItem.state = chartWindow.isPinned ? .on : .off
         appMenu.addItem(pinMenuItem)
         appMenu.addItem(.separator())
 
         let items: [(String, Selector)] = [
-            ("显示悬浮窗", #selector(showChart)),
+            ("在当前屏幕居中显示 K 线", #selector(showChart)),
+            ("隐藏 K 线窗口", #selector(hideChart)),
             ("暂停跟随同花顺", #selector(toggleFollow(_:))),
             ("刷新当前股票", #selector(forceRefresh)),
             ("权限引导…", #selector(showOnboarding)),
@@ -255,7 +227,7 @@ class App: NSObject, NSApplicationDelegate {
         item.menu = appMenu
 
         chartWindow.onPinChanged = { [weak self] pinned in
-            self?.pinMenuItem.state = pinned ? .off : .on
+            self?.pinMenuItem.state = pinned ? .on : .off
         }
 
         chartWindow.onMoreClicked = { [weak self] anchor in
@@ -273,14 +245,16 @@ class App: NSObject, NSApplicationDelegate {
         chartWindow.onPeriodChanged = { [weak self] newPeriod in
             guard let self else { return }
             self.period = newPeriod
-            self.lastRenderedKey = nil
-            Task { await self.renderCurrentCode() }
+            self.loadCurrent()
         }
         chartWindow.onStrictChanged = { [weak self] newStrict in
             guard let self else { return }
             self.strictMode = newStrict
-            self.lastRenderedKey = nil
-            Task { await self.renderCurrentCode() }
+            if let displayed = self.displayed {
+                let message = self.chartWindow.chartView.statusMessage
+                self.render(displayed.key, displayed.series)
+                if let message { self.chartWindow.setStatus(message) }
+            }
         }
 
         chartWindow.show()
@@ -313,28 +287,37 @@ class App: NSObject, NSApplicationDelegate {
         return true
     }
 
-    @objc func toggleAllowCover(_ sender: NSMenuItem) {
-        let allowCover = (sender.state != .on)
-        sender.state = allowCover ? .on : .off
-        chartWindow.setAlwaysOnTop(!allowCover, notify: false)
+    @objc func togglePinned(_ sender: NSMenuItem) {
+        chartWindow.setAlwaysOnTop(!chartWindow.isPinned)
+        chartWindow.show()
     }
 
     @objc func showChart() {
-        chartWindow.show()
+        // Let the status menu finish tracking before ordering windows.
+        DispatchQueue.main.async { [weak self] in
+            self?.chartWindow.show(centerOnCurrentScreen: true)
+        }
+    }
+
+    @objc func hideChart() {
+        chartWindow.window?.orderOut(nil)
     }
 
     @objc func toggleFollow(_ sender: NSMenuItem) {
         autoFollow.toggle()
         sender.title = autoFollow ? "暂停跟随同花顺" : "恢复跟随同花顺"
-        if !autoFollow { setStatus("已暂停跟随同花顺") }
+        selectionGeneration += 1
+        loader.stop()
+        if !autoFollow {
+            showStatus("已暂停跟随同花顺")
+        } else {
+            misses = 0
+            showStatus("正在识别同花顺股票…")
+        }
     }
 
     @objc func forceRefresh() {
-        if let code = currentCode {
-            cache.removeValue(forKey: CacheKey(code: code, period: period))
-            lastRenderedKey = nil
-            Task { await renderCurrentCode() }
-        }
+        loadCurrent(force: true)
     }
 
     @objc func showOnboarding() {
@@ -345,122 +328,86 @@ class App: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
     }
 
-    private func ensureAnalysis(for code: String, period: KlinePeriod) async -> CachedSeries? {
-        let key = CacheKey(code: code, period: period)
-        let ttl: TimeInterval = period.isIntraday ? 15 : 60
-        if var cached = cache[key],
-           Date().timeIntervalSince(cached.fetchedAt) < (cached.bars.isEmpty ? 15 : ttl) {
-            if cached.bars.isEmpty {
-                setStatus("行情不可用 · \(code)")
-                return nil
-            }
-            if cached.strict != strictMode {
-                let p = pens(cached.bars, strict: strictMode)
-                let z = zones(Array(p.dropLast()))
-                let sig = signals(p, z, bars: cached.bars)
-                let al = liveAlert(bars: cached.bars, pivots: p, zones: z, signals: sig)
-                cached.strict = strictMode
-                cached.pivots = p
-                cached.zoneList = z
-                cached.signalList = sig
-                cached.alert = al
-                cache[key] = cached
-            }
-            return cached
-        }
+    private func showStatus(_ text: String, clear: Bool = false) {
+        if clear { displayed = nil }
+        setStatus(text)
+        chartWindow.setStatus(text, clearChart: clear)
+    }
 
-        setStatus("读取 \(code) \(period.label)…")
-        chartWindow.setStatus("正在加载 \(code.uppercased()) \(period.label)…")
-        do {
-            let series = try await fetchSeries(code, period: period)
-            let p = pens(series.bars, strict: strictMode)
-            let z = zones(Array(p.dropLast()))
-            let sig = signals(p, z, bars: series.bars)
-            let al = liveAlert(bars: series.bars, pivots: p, zones: z, signals: sig)
-            let entry = CachedSeries(
-                fetchedAt: Date(),
-                name: series.name,
-                bars: series.bars,
-                adjusted: series.adjusted,
-                strict: strictMode,
-                pivots: p,
-                zoneList: z,
-                signalList: sig,
-                alert: al
-            )
-            cache[key] = entry
-            return entry
-        } catch {
-            cache[key] = CachedSeries(
-                fetchedAt: Date(),
-                name: "",
-                bars: [],
-                adjusted: false,
-                strict: strictMode,
-                pivots: [],
-                zoneList: [],
-                signalList: [],
-                alert: nil
-            )
-            setStatus("行情请求失败 · \(code) \(period.label)")
-            chartWindow.setStatus("行情请求失败：\(code.uppercased()) \(period.label)")
-            return nil
+    private func loadCurrent(force: Bool = false) {
+        guard let code = currentCode else { return }
+        loader.select(SeriesKey(code: code, period: period), force: force)
+    }
+
+    private func handleSeries(_ event: SeriesLoader.Event) {
+        switch event {
+        case let .loading(key, clear):
+            let message = "正在加载 \(key.code.uppercased()) \(key.period.label)…"
+            if clear || displayed == nil { showStatus(message, clear: clear) }
+        case let .ready(key, series):
+            displayed = (key, series)
+            render(key, series)
+        case let .failed(key, delay, error):
+            let next = autoFollow ? "\(delay) 秒后重试" : "请手动刷新"
+            let reason = error is Failure ? "行情数据异常" : "行情请求失败"
+            showStatus("\(key.code.uppercased()) \(key.period.label) \(reason) · \(next)")
         }
     }
 
-    private func renderCurrentCode() async {
-        guard let code = currentCode else { return }
-        guard let entry = await ensureAnalysis(for: code, period: period) else { return }
-        if let last = lastRenderedKey,
-           last.code == code && last.period == period && last.strict == strictMode && last.count == entry.bars.count {
-            return
-        }
+    private func render(_ key: SeriesKey, _ entry: FeedSeries) {
+        let code = key.code, period = key.period
+        let pivots = pens(entry.bars, strict: strictMode)
+        let zoneList = zones(Array(pivots.dropLast()))
+        let signalList = signals(pivots, zoneList, bars: entry.bars)
+        let alert = liveAlert(bars: entry.bars, pivots: pivots, zones: zoneList, signals: signalList)
         chartWindow.render(
             code: code,
             name: entry.name,
             period: period,
             adjusted: entry.adjusted,
             bars: entry.bars,
-            pivots: entry.pivots,
-            zones: entry.zoneList,
-            signals: entry.signalList,
-            alert: entry.alert
+            pivots: pivots,
+            zones: zoneList,
+            signals: signalList,
+            alert: alert
         )
-        lastRenderedKey = (code, period, strictMode, entry.bars.count)
         let adjTag = entry.adjusted ? "前复权" : "未复权"
         let modeTag = strictMode ? "严" : "简"
         let title = entry.name.isEmpty ? code.uppercased() : "\(entry.name)(\(code.uppercased()))"
-        let alertTag = entry.alert.map { " · \($0.tag)" } ?? ""
-        setStatus("\(title) · \(period.label)(\(adjTag)/\(modeTag)) · \(entry.bars.count)根 · \(entry.pivots.count)笔 · \(entry.zoneList.count)中枢\(alertTag)")
+        let alertTag = alert.map { " · \($0.tag)" } ?? ""
+        if !autoFollow { showStatus("已暂停跟随同花顺"); return }
+        setStatus("\(title) · \(period.label)(\(adjTag)/\(modeTag)) · \(entry.bars.count)根 · \(pivots.count)笔 · \(zoneList.count)中枢\(alertTag)")
     }
 
     func tick() async {
+        guard autoFollow else { return }
         guard AXIsProcessTrusted() else {
-            setStatus("需要辅助功能权限")
-            chartWindow.setStatus("请在「权限引导」中开启辅助功能权限")
+            loader.stop()
+            showStatus("请在「权限引导」中开启辅助功能权限")
             return
         }
-        guard autoFollow else { return }
-        let res = detectTonghuashunCode()
+        let generation = selectionGeneration
+        let res = await detectTonghuashunCode()
+        guard generation == selectionGeneration else { return }
         guard let code = res.code else {
-            if currentCode == nil {
-                setStatus("等待同花顺 · \(res.reason)")
-                chartWindow.setStatus("等待同花顺股票（\(res.reason)）")
+            misses += 1
+            // Ignore momentary gaps during navigation, flag longer ones.
+            if currentCode == nil || misses >= 3 {
+                loader.stop()
+                showStatus("等待同花顺 · \(res.reason)")
             }
             return
         }
-        if currentCode != code {
-            currentCode = code
-            lastRenderedKey = nil
-        }
-        await renderCurrentCode()
+        misses = 0
+        currentCode = code
+        loadCurrent()
     }
 }
 
 MainActor.assumeIsolated {
     let application = NSApplication.shared
     let delegate = App()
-    application.setActivationPolicy(.accessory)
+    application.setActivationPolicy(.regular)
     application.delegate = delegate
     withExtendedLifetime(delegate) { application.run() }
 }
