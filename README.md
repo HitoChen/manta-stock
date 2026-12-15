@@ -2,6 +2,44 @@
 
 面向 macOS 14+（Universal 双架构，原生支持 Apple Silicon 与 Intel）的轻量缠论 K 线悬浮窗应用。仅通过 macOS **辅助功能**自动跟随 **同花顺 Mac**（兼容标准版与 Pro 版，支持个股页与自选股列表点选），**无需截屏与屏幕录制权限**。
 
+## 1.0.5 分支改动
+
+这一版改进了窗口恢复与同花顺跟随，新增触控板手势、十字光标行情卡、成交量和 MACD 副图。运行 `./test.sh` 可离线验证，运行 `./build.sh` 可构建当前架构的本地版。
+
+### 窗口与跟随
+
+- 右上角的折线图图标和窗口内的「⋯」使用同一份菜单。菜单中「在当前屏幕居中显示 K 线」和应用内 ⌘1 可从隐藏、关闭、最小化状态恢复图表并在指针所在屏幕居中。也可以点击 Dock 图标找回窗口。
+- 勾选置顶时使用不抢键盘焦点的跨桌面面板。取消后改用当前桌面的标准窗口，可在调度中心和窗口切换中查找。切换保留原图表、缩放和位置。
+- 识别切股与行情请求独立进行。切股或切周期后忽略晚到的旧响应，刷新同一股票时即使根数相同也更新价格。请求失败后，跟随模式在约 2、4、8、15 秒后重试，之后间隔上限为 15 秒。手动刷新可立即重试。若保留旧图，提示条会标明状态。
+- 前复权行情保留历史零值和负值，短序列可以先看 K 线。笔、中枢、信号的计算规则沿用原版。
+
+### 查看版本、行情与副图
+
+- 点击右上角「⋯」或菜单栏图标，第一行显示当前版本。点击「关于 MantaStock」可以查看构建号。
+- 在主图、成交量或 MACD 上移动光标，会显示同一时点的 12 行行情。浮卡默认在左上角，靠近时让到右侧。窗口较矮时会自动改为两列。价格颜色与上根收盘价比较，涨幅与振幅也按上根收盘价计算。前一根收盘价缺失或非正数时，百分比显示为「—」。
+- 成交量副图显示本周期成交量和 5、10 周期均量。MACD 使用 12、26、9 参数，显示红绿柱、DIFF、DEA 和交叉标记。金叉、死叉标记在高度不足或重叠时自动精简。点击任一副图标题可收起或展开，状态会保留。指标基于已加载的完整数据计算，平移和缩放只改变可见区间。
+- 沪深北成交量按手显示，港股按股显示。浮卡按同一证券、周期、日期补充字段，成交量相差超过 1 手或 1 股时跳过。额外请求不改主图、缠论或指标计算。
+- 港股日、周、月 K 直接读取腾讯返回的成交额和换手率。若最新日 K 换手率占位为零，只有同日成交量、股价、流通股数和流通市值相互吻合时，才用成交股数除以流通股数估算，标记「≈」。港股收市竞价不计作内地盘后固定价格交易，后两项显示「不适用」。
+- 沪深股票及 ETF 的最新日 K 优先使用腾讯同日快照。历史日 K 优先读取同花顺近期或年度行情，缺项时再查询腾讯扩展行情和东方财富。不同来源的换手率可能存在差异。盘后量按手显示，历史盘后额取接口原值，当日同花顺只有盘后股数和收盘价时用两者相乘。其余周期盘后字段标明「仅日K」。接口缺失或数据校验未通过时显示「—」。
+
+### 图表手势
+
+| 操作 | 效果 |
+| --- | --- |
+| 双指左右滑动或按住鼠标拖拽 | 水平移动时间轴。向右拖图表可查看更早的数据。触控板方向遵循系统滚动设置。 |
+| 双指张开 / 捏合 | 以指针所在位置为中心放大 / 缩小。 |
+| 普通鼠标滚轮、工具栏 + / − | 放大或缩小。 |
+| 回到最新 | 保持当前缩放，滚到最新 K 线。 |
+| 双击图表 | 恢复默认缩放，显示最近 100 根或可用的全部数据（少于 100 根时）。 |
+
+触控板双指纵滑不会缩放，三指手势交给 macOS。底栏显示可见 K 线数量和历史位置。查看历史时，行情刷新尽量保持原来所看的日期。平移范围限于当前周期已加载的数据。
+
+### 回归检查
+
+1. 在同花顺 Pro 选择先导智能（300450），分别查看周 K、月 K，再选龙溪股份（600592）查看月 K。这三组曾因历史前复权低价小于零而整组加载失败。
+2. 快速切换两只股票和周期，核对最终图表的代码、周期。暂停再恢复跟随，检查当前股票和状态提示。
+3. 取消「置顶」后用四指上划查看当前桌面，点回图表后重新勾选，核对图表内容与原来的窗口位置。关闭图表后从 Dock 或菜单找回。
+
 ## 核心特性
 
 - **自动跟随同花顺切股**：支持沪深 A 股（`sh`/`sz`）、北交所（`bj`）与港股（`hk`），自动显示股票简称与代码；兼容 `cn.com.10jqka.macstock`（标准版）与 `cn.com.10jqka.macstockPro`（Pro 版）。
@@ -28,16 +66,19 @@
 
 ## 数据源与刷新策略
 
-所有行情请求封装在 [Sources/Feed.swift](Sources/Feed.swift) 中，均为免 API Key 的公开 HTTP 接口：
+主行情与浮卡数据分别在 [Sources/Feed.swift](Sources/Feed.swift) 和 [Sources/CandleDetails.swift](Sources/CandleDetails.swift) 中获取，当前调用这些 HTTPS 接口无需 API Key。接口可能限流、调整字段或暂时不可用，使用前请确认各数据源的使用条款。
 
 | 市场 | 周期 | 数据源 | 接口地址 | 缓存 TTL |
 | --- | --- | --- | --- | --- |
-| **A 股**（`sh`/`sz`/`bj`） | 日K / 周K / 月K（前复权，640 根） | 腾讯行情 | `web.ifzq.gtimg.cn/appstock/app/fqkline/get` | 60 秒 |
+| **A 股**（`sh`/`sz`/`bj`） | 日K / 周K / 月K（优先前复权，约 640 根） | 腾讯行情 | `web.ifzq.gtimg.cn/appstock/app/fqkline/get` | 60 秒 |
 | **A 股**（`sh`/`sz`/`bj`） | 5分 / 30分 / 60分（320 根） | 腾讯行情 | `ifzq.gtimg.cn/appstock/app/kline/mkline` | 15 秒 |
-| **港股**（`hk`） | 日K / 周K / 月K（前复权，640 根） | 腾讯行情 | `web.ifzq.gtimg.cn/appstock/app/hkfqkline/get` | 60 秒 |
+| **港股**（`hk`） | 日K / 周K / 月K（优先前复权，约 640 根） | 腾讯行情 | `web.ifzq.gtimg.cn/appstock/app/hkfqkline/get` | 60 秒 |
 | **港股**（`hk`） | 5分 / 30分 / 60分（前复权，320 根） | 东方财富 | `push2his.eastmoney.com/api/qt/stock/kline/get` | 15 秒 |
+| 内地日 K 浮卡 | 当日、近 140 根或年度 | 同花顺 | `d.10jqka.com.cn/v6/line/hs_代码/01/{today,last,年份}.js`，较早年份可回退到 `00` | 当日 60 秒，历史 1 小时 |
+| 内地浮卡 | 日 K / 周 K / 月 K | 腾讯扩展 | `web.ifzq.gtimg.cn/appstock/app/newfqkline/get` | 60 秒 |
+| 浮卡缺失的成交额、换手率 | 与图表同周期 | 东方财富 | `push2his.eastmoney.com/api/qt/stock/kline/get` | 分钟线 15 秒，其余 60 秒 |
 
-> 说明：同花顺 Mac 客户端仅用于通过辅助功能读取当前股票代码，K 线数据不从同花顺进程内抓取；可在窗口右上角 `⋯` 菜单随时点击「刷新当前股票」立即拉取最新数据。
+> 同花顺 Mac 客户端仅用于通过辅助功能读取当前股票代码。程序会向上表对应的服务发送股票代码和周期等行情参数，诊断日志保存在本机 `~/Library/Logs/Chan.log`。可通过窗口右上角的「⋯ → 刷新当前股票」立即刷新主行情。
 
 ## 权限说明与使用
 
@@ -50,25 +91,39 @@
 ```text
 Sources/
   Core.swift         # CZSC 风格包含/分型/笔、中枢、MACD、六类买卖点与盘中预警
+  Tracking.swift     # 代码识别、行情缓存、请求取消及失败重试
   Feed.swift         # 腾讯行情 & 东方财富多周期行情拉取与解析
+  CandleDetails.swift # 悬浮行情字段、按日期补充成交数据
+  IndicatorPanels.swift # 成交量与 MACD 共享时间轴的布局及绘制
+  ChartViewport.swift # 缩放锚点、平移与可视范围
   ChartWindow.swift  # 独立悬浮窗、K 线与缠论绘制、十字光标、缩放/拖拽交互
   Onboarding.swift   # 首次启动辅助功能权限引导窗
   main.swift         # 菜单栏入口、同花顺窗口监听、置顶/覆盖偏好与缓存调度
+Tests/LoaderTests.swift # 乱序返回、重试与刷新测试
 Tests/main.swift     # 核心算法、盘中预警与多市场行情解析单元测试
 Resources/           # AppIcon.icns 与 DMG 拖拽引导背景图
+script/build_and_run.sh # 构建并启动本地版，支持 --verify
 build.sh             # 本地快速构建脚本
 package.sh           # Universal/arm64/x86_64 正式签名与可视化 DMG 打包脚本
 test.sh              # 单元测试运行脚本
 ```
 
-## 本地开发、签名打包与 Apple 公证
+## 本地开发与辅助功能授权
+
+`./build.sh` 生成 `dist/MantaStock 本地版.app`，使用独立标识 `local.superstock.MantaStock`，与发行版的辅助功能授权和偏好相互独立。没有本地签名证书时自动使用临时签名，重新编译后可能需要再次授权。可用 `MANTASTOCK_ADHOC=1 ./build.sh` 单独测试临时签名构建。
+
+需要反复调试时，可先检查 [script/create_local_identity.sh](script/create_local_identity.sh)，然后自愿执行一次。脚本在临时目录生成自签名证书和私钥，以不可导出方式导入登录钥匙串，允许 `codesign` 使用该密钥，退出时清理临时文件，不修改系统信任设置。后续构建会复用这枚代码签名证书。请勿将证书或私钥提交到仓库。
+
+切换签名或移动应用后，如果系统提示未授权，可在「权限引导」中定位当前副本，再到「系统设置 → 隐私与安全性 → 辅助功能」核对路径。若旧条目已失效，仅移除本应用的旧条目，再添加当前副本。授权状态会自动刷新。运行开发副本前建议退出已安装的同名应用。
+
+## 测试、构建与正式打包
 
 ```bash
 # 1. 运行单元测试
 ./test.sh
 
-# 2. 本地快速构建
-./build.sh
+# 2. 构建并验证本地版启动（仅构建可用 ./build.sh）
+./script/build_and_run.sh --verify
 
 # 3. 打包正式签名 DMG（自动读取本机钥匙串中的 Developer ID Application 证书）
 ./package.sh universal   # 同时支持 arm64 + x86_64（推荐）
@@ -76,13 +131,13 @@ test.sh              # 单元测试运行脚本
 ./package.sh x86_64      # 仅 Intel
 
 # 4. 可选：提交 Apple 官方公证并装订票据
-xcrun notarytool submit dist/MantaStock-1.0.0-universal.dmg \
+xcrun notarytool submit dist/MantaStock-1.0.5-universal.dmg \
   --apple-id "<your-apple-id>" \
   --team-id "<your-team-id>" \
   --password "<app-specific-password>" \
   --wait
-xcrun stapler staple dist/MantaStock-1.0.0-universal.dmg
-xcrun stapler validate dist/MantaStock-1.0.0-universal.dmg
+xcrun stapler staple dist/MantaStock-1.0.5-universal.dmg
+xcrun stapler validate dist/MantaStock-1.0.5-universal.dmg
 ```
 
 > 免责声明：本项目与公开行情数据仅供本地学习与技术研究，不构成任何投资建议。
