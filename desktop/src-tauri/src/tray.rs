@@ -54,27 +54,9 @@ pub fn install(app: &App) -> tauri::Result<()> {
     let item = |id: &str, title: &str| MenuItem::with_id(app, id, title, true, None::<&str>);
     let open = item("show", "显示 MantaStock")?;
     let settings = item("settings", "设置…")?;
-    let refresh = item("refresh", "刷新当前股票")?;
-    let follow = item("follow", "开启 / 暂停跟随")?;
-    let pin = item("pin", "切换置顶")?;
-    #[cfg(target_os = "macos")]
-    let permission = item("accessibility", "打开辅助功能设置…")?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = item("quit", "退出 MantaStock")?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &open,
-            &settings,
-            &refresh,
-            &follow,
-            &pin,
-            #[cfg(target_os = "macos")]
-            &permission,
-            &separator,
-            &quit,
-        ],
-    )?;
+    let menu = Menu::with_items(app, &[&open, &settings, &separator, &quit])?;
     let mut tray = TrayIconBuilder::with_id("mantastock")
         .tooltip("MantaStock")
         .menu(&menu);
@@ -101,10 +83,6 @@ pub fn install(app: &App) -> tauri::Result<()> {
             let _ = app.emit("tray-action", "settings");
         }
         "quit" => app.exit(0),
-        "accessibility" => super::accessibility_settings(false),
-        action @ ("refresh" | "follow" | "pin") => {
-            let _ = app.emit("tray-action", action);
-        }
         _ => (),
     })
     .build(app)?;
