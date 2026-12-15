@@ -39,6 +39,19 @@ async fn follow() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn accessibility_status() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        unsafe extern "C" {
+            fn manta_accessibility_granted() -> bool;
+        }
+        manta_accessibility_granted()
+    }
+    #[cfg(not(target_os = "macos"))]
+    true
+}
+
+#[tauri::command]
 fn accessibility_settings(reveal: bool) {
     #[cfg(target_os = "macos")]
     unsafe {
@@ -75,6 +88,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             market::series,
             follow,
+            accessibility_status,
             accessibility_settings
         ])
         .build(tauri::generate_context!())

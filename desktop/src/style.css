@@ -517,6 +517,48 @@ nav button {
   background: var(--selected);
   color: var(--accent);
 }
+.status-pill {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+}
+.status-pill.ok {
+  color: var(--sell);
+  background: var(--sell-bg);
+  border-color: transparent;
+}
+.status-pill.warn {
+  color: var(--warning);
+  background: var(--warning-bg);
+  border-color: var(--warning-line);
+}
+.ax-guide {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--warning-bg);
+  color: var(--warning);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ax-guide p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ax-guide .setting-actions {
+  margin-top: 4px;
+}
+.ax-guide .primary-btn {
+  background: #844813;
+  color: #ffffff;
+  border-color: #844813;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .chart-mask,

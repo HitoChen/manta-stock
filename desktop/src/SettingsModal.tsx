@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 
 type Props = {
   open: boolean;
@@ -57,13 +58,31 @@ function SwitchRow({
 }
 
 export function SettingsModal(p: Props) {
+  const [axGranted, setAxGranted] = useState<boolean | null>(null);
+
   useEffect(() => {
     if (!p.open) return;
+    let active = true;
+    const check = () => {
+      void invoke<boolean>("accessibility_status")
+        .then((ok) => {
+          if (active) setAxGranted(ok);
+        })
+        .catch(() => {
+          if (active) setAxGranted(false);
+        });
+    };
+    check();
+    const id = window.setInterval(check, 1200);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") p.onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [p.open, p.onClose]);
 
   if (!p.open) return null;
@@ -119,15 +138,35 @@ export function SettingsModal(p: Props) {
                     用于读取看盘软件当前选中的股票代码
                   </span>
                 </div>
-                <div className="setting-actions">
-                  <button type="button" onClick={p.onLocateApp}>
-                    定位应用
-                  </button>
-                  <button type="button" onClick={p.onOpenAccessibility}>
-                    打开系统设置
-                  </button>
-                </div>
+                {axGranted === true ? (
+                  <span className="status-pill ok">✓ 已开启</span>
+                ) : axGranted === false ? (
+                  <span className="status-pill warn">未开启</span>
+                ) : (
+                  <span className="status-pill">检测中…</span>
+                )}
               </div>
+              {axGranted === false && (
+                <div className="ax-guide">
+                  <p>
+                    1. 点击「去开启辅助功能」，在系统设置中勾选
+                    MantaStock；若列表中没有，点「定位应用」后直接拖入列表。
+                  </p>
+                  <p>2. 开启后此处会自动变为「已开启」，即可跟随看盘软件。</p>
+                  <div className="setting-actions">
+                    <button type="button" onClick={p.onLocateApp}>
+                      定位应用
+                    </button>
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={p.onOpenAccessibility}
+                    >
+                      去开启辅助功能
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

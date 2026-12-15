@@ -19,6 +19,11 @@ public func selection(_ context: UnsafeMutableRawPointer,
     }
 }
 
+@_cdecl("manta_accessibility_granted")
+public func accessibilityGranted() -> Bool {
+    AXIsProcessTrusted()
+}
+
 // Only open System Settings in response to an explicit button press.
 @_cdecl("manta_accessibility_settings")
 public func accessibilitySettings(_ reveal: Bool) {
