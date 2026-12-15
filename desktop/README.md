@@ -18,6 +18,12 @@ npm run tauri dev
 - macOS 勾选跟随后，在系统设置的隐私与安全性中授予辅助功能权限。通过 Swift 静态桥接共享 [Selection.swift](../Sources/Selection.swift)，无需录屏。
 - Windows 仅在同花顺为前台应用时，尝试从 UI Automation 焦点控件名称和窗口标题提取代码。自绘控件可能无法读取，请在实机核对切股结果。识别失败时可手动选股。
 
+## 菜单栏与跟随
+
+macOS 菜单栏使用单色折线图标，Windows 使用系统托盘。关闭窗口会隐藏到后台，可通过菜单显示窗口、刷新行情、切换跟随和置顶，或选择退出。macOS 也可以点 Dock 图标重新显示窗口。
+
+macOS 开启跟随且缺少权限时，每次启动最多主动提示一次。授权后自动重试。若旧测试包的签名导致授权失效，请先退出同一标识符的旧版本，在辅助功能列表移除旧条目后重新授权当前签名版。
+
 ## 缠论计算
 
 两端共用 [Rust 分析模块](src-tauri/src/market/chan.rs)，依赖固定到 [waditu/czsc d650a1f](https://github.com/waditu/czsc/tree/d650a1f/crates)（Apache-2.0）。Swift 仅用于 macOS 辅助功能桥接。

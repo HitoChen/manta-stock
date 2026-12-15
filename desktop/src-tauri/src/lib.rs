@@ -1,4 +1,5 @@
 mod market;
+mod tray;
 #[cfg(windows)]
 mod windows;
 
@@ -52,11 +53,28 @@ fn accessibility_settings(reveal: bool) {
 
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            tray::install(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.hide().is_ok() {
+                    api.prevent_close()
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             market::series,
             follow,
             accessibility_settings
         ])
-        .run(tauri::generate_context!())
-        .expect("MantaStock 启动失败");
+        .build(tauri::generate_context!())
+        .expect("MantaStock 启动失败")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                tray::show(_app)
+            }
+        });
 }

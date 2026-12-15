@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { dispose, type Chart } from "klinecharts";
@@ -54,6 +55,16 @@ function App() {
   }, [strict, labels]);
   const [status, setStatus] = useState(""),
     [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    const pending = listen<string>("tray-action", ({ payload }) => {
+      if (payload === "refresh") setRefresh((x) => x + 1);
+      if (payload === "follow") setFollow((x) => !x);
+      if (payload === "pin") setPin((x) => !x);
+    });
+    return () => {
+      void pending.then((unlisten) => unlisten());
+    };
+  }, []);
   useEffect(() => {
     const el = node.current!;
     const c = (chart.current = makeChart(el));
