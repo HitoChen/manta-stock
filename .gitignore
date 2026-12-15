@@ -1,0 +1,26 @@
+# macOS
+.DS_Store
+**/.DS_Store
+._*
+
+# Build & release artifacts
+Chan.app/
+MantaStock.app/
+dist/
+.build/
+*.dmg
+*.pkg
+*.dSYM/
+
+# Signing, keys & secrets (never commit)
+.env
+.env.*
+*.p12
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+*secret*
+*credential*
+*.log
