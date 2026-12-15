@@ -97,3 +97,42 @@ footer {
     gap: 3px;
   }
 }
+aside {
+  font-size: 12px;
+  padding: 6px 16px;
+  line-height: 18px;
+  color: #536477;
+  background: #f3f6fa;
+}
+aside b {
+  margin-right: 12px;
+}
+aside.buy {
+  color: #ac2437;
+  background: #fff1f3;
+}
+aside.sell {
+  color: #006b57;
+  background: #eaf9f3;
+}
+@media (max-width: 850px) {
+  nav {
+    gap: 2px;
+    padding-inline: 8px;
+  }
+  nav button {
+    font-size: 13px;
+    padding: 5px 6px;
+  }
+}
+@media (max-height: 540px) {
+  section {
+    padding: 4px 12px;
+    font-size: 16px;
+  }
+  header,
+  nav,
+  footer {
+    padding-block: 4px;
+  }
+}

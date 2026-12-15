@@ -38,6 +38,14 @@ function App() {
   const [pin, setPin] = useState(localStorage.pin === "true"),
     [pen, setPen] = useState(true),
     [zone, setZone] = useState(true);
+  const [strict, setStrict] = useState(localStorage.strict === "true");
+  const [labels, setLabels] = useState(localStorage.labels !== "false");
+  const [stale, setStale] = useState(false);
+  const analysis = strict ? data?.strict : data?.standard;
+  useEffect(() => {
+    localStorage.strict = String(strict);
+    localStorage.labels = String(labels);
+  }, [strict, labels]);
   const [status, setStatus] = useState(""),
     [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -85,6 +93,7 @@ function App() {
   useEffect(() => {
     localStorage.code = code;
     setData(undefined);
+    setStale(false);
     chart.current!.removeOverlay();
     chart.current!.clearData();
   }, [code, period]);
@@ -107,9 +116,13 @@ function App() {
           c.updateData(next.bars.at(-1)!);
         } else c.applyNewData(next.bars);
         setData(next);
+        setStale(false);
         setStatus("更新于 " + new Date().toLocaleTimeString("zh-CN"));
       } catch (e) {
-        if (active) setStatus(String(e));
+        if (active) {
+          setStale(true);
+          setStatus(String(e));
+        }
       }
       if (active)
         timer = window.setTimeout(load, /^m\d/.test(period) ? 15000 : 60000);
@@ -121,10 +134,10 @@ function App() {
     };
   }, [code, period, refresh]);
   useEffect(() => {
-    if (!data) return;
+    if (!analysis) return;
     const c = chart.current!;
-    overlays(c, data, pen, zone);
-  }, [data, pen, zone]);
+    overlays(c, analysis, pen, zone, labels);
+  }, [analysis, pen, zone, labels]);
   const last = data?.bars.at(-1),
     prev = data?.bars.at(-2);
   const pct =
@@ -215,14 +228,48 @@ function App() {
         <button aria-pressed={zone} onClick={() => setZone(!zone)}>
           中枢
         </button>
+        <button aria-pressed={labels} onClick={() => setLabels(!labels)}>
+          买卖点
+        </button>
+        <button
+          title="基于 CZSC 笔，要求至少 7 根原始 K 线且分型价格区间分离"
+          aria-pressed={strict}
+          onClick={() => setStrict(!strict)}
+        >
+          严格笔
+        </button>
         <button onClick={() => chart.current?.scrollToRealTime()}>
           回到最新
         </button>
       </nav>
+      <aside
+        role="status"
+        className={stale ? "neutral" : (analysis?.alert?.tone ?? "neutral")}
+      >
+        {stale ? (
+          data ? (
+            "行情更新失败，保留上次图表，暂停预警"
+          ) : (
+            "暂无行情，请重试"
+          )
+        ) : analysis?.alert ? (
+          <>
+            <b>{analysis.alert.tag}</b>
+            {analysis.alert.message}
+            {analysis.alert.tone !== "neutral" && " · 未确认"}
+          </>
+        ) : data ? (
+          "暂无有效中枢"
+        ) : (
+          "正在获取行情…"
+        )}
+      </aside>
       <div ref={node} className="chart" />
       <footer>
         <span>
-          {follow ? reason : "手动选股"} · {data?.bars.length ?? 0} 根
+          {follow ? reason : "手动选股"} · {data?.bars.length ?? 0} 根 · CZSC{" "}
+          {analysis?.signals.length ?? 0} 个信号
+          {labels && analysis?.provisional ? " · ? 未确认" : ""}
         </span>
         <span>{status}</span>
       </footer>

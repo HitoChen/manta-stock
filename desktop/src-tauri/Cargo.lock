@@ -848,6 +848,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "czsc-signal-macros"
+version = "1.0.2"
+source = "git+https://github.com/waditu/czsc.git?rev=d650a1f#d650a1fb79874b1397bd74a23d84210c6114c8d5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "czsc-signals"
+version = "1.0.2"
+source = "git+https://github.com/waditu/czsc.git?rev=d650a1f#d650a1fb79874b1397bd74a23d84210c6114c8d5"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "czsc-core",
+ "czsc-signal-macros",
+ "czsc-ta",
+ "inventory",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "czsc-ta"
+version = "1.0.2"
+source = "git+https://github.com/waditu/czsc.git?rev=d650a1f#d650a1fb79874b1397bd74a23d84210c6114c8d5"
+
+[[package]]
 name = "darling"
 version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1991,7 +2022,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
@@ -2142,6 +2173,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4200d433cbd5178df7797c9c2e75b348b728e39631cf14520d1e2fc424201f4"
 dependencies = [
  "cfb",
+]
+
+[[package]]
+name = "inventory"
+version = "0.3.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c"
+dependencies = [
+ "rustversion",
 ]
 
 [[package]]
@@ -2415,6 +2455,7 @@ version = "2.0.0-alpha.1"
 dependencies = [
  "chrono",
  "czsc-core",
+ "czsc-signals",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

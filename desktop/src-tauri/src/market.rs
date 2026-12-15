@@ -1,8 +1,6 @@
+mod chan;
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
-use czsc_core::{
-    analyze::CZSC,
-    objects::{bar::RawBar, freq::Freq},
-};
+use czsc_core::objects::{bar::RawBar, freq::Freq};
 use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
@@ -21,10 +19,9 @@ type Point = (i64, f64);
 pub struct Series {
     name: String,
     bars: Vec<Candle>,
-    pivots: Vec<Point>,
-    zones: Vec<(Point, Point)>,
+    standard: chan::Analysis,
+    strict: chan::Analysis,
     adjusted: bool,
-    provisional: bool,
 }
 
 fn frequency(period: &str) -> Result<Freq, String> {
@@ -94,30 +91,6 @@ fn parse_row(row: &[Value]) -> Option<Candle> {
     })
 }
 
-// Match the Swift three-stroke overlap and extension rule.
-fn zones(p: &[Point]) -> Vec<(Point, Point)> {
-    let mut out = vec![];
-    let mut i = 0;
-    while i + 3 < p.len() {
-        let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
-        for w in p[i..=i + 3].windows(2) {
-            lo = lo.max(w[0].1.min(w[1].1));
-            hi = hi.min(w[0].1.max(w[1].1));
-        }
-        if lo >= hi {
-            i += 1;
-            continue;
-        }
-        let mut j = i + 3;
-        while j + 1 < p.len() && p[j].1.max(p[j + 1].1) > lo && p[j].1.min(p[j + 1].1) < hi {
-            j += 1
-        }
-        out.push(((p[i].0, lo), (p[j].0, hi)));
-        i = j;
-    }
-    out
-}
-
 fn parse(data: &Value, code: &str, period: &str) -> Result<Series, String> {
     let freq = frequency(period)?;
     let root = &data["data"];
@@ -160,7 +133,7 @@ fn parse(data: &Value, code: &str, period: &str) -> Result<Series, String> {
     if bars.is_empty() {
         return Err("无有效 K 线".into());
     }
-    let raw = bars
+    let raw: Vec<RawBar> = bars
         .iter()
         .enumerate()
         .map(|(i, b)| RawBar {
@@ -176,22 +149,12 @@ fn parse(data: &Value, code: &str, period: &str) -> Result<Series, String> {
             amount: 0.,
         })
         .collect();
-    let analysis = CZSC::new(raw, bars.len(), 5);
-    let provisional = analysis.get_finished_bis().len() < analysis.bi_list.len();
-    let mut pivots = vec![];
-    for bi in analysis.bi_list {
-        if pivots.is_empty() {
-            pivots.push((bi.fx_a.dt.timestamp_millis(), bi.fx_a.fx))
-        }
-        pivots.push((bi.fx_b.dt.timestamp_millis(), bi.fx_b.fx))
-    }
     Ok(Series {
         name: name.as_str().unwrap_or(code).into(),
+        strict: chan::analyze(&bars, chan::strict_czsc(&raw)),
+        standard: chan::analyze(&bars, czsc_core::analyze::CZSC::new(raw, bars.len(), 5)),
         bars,
-        zones: zones(&pivots),
-        pivots,
         adjusted,
-        provisional,
     })
 }
 
@@ -229,7 +192,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            s.pivots,
+            s.standard.pivots,
             vec![(s.bars[1].timestamp, 1.), (s.bars[3].timestamp, 8.)]
         );
     }
@@ -254,21 +217,6 @@ mod tests {
         assert_eq!(h.bars[0].volume, 100.);
     }
     #[test]
-    fn zone_extension() {
-        assert_eq!(
-            zones(&[
-                (1, 1.),
-                (2, 8.),
-                (3, 2.),
-                (4, 7.),
-                (5, 4.),
-                (6, 9.),
-                (7, 8.)
-            ]),
-            vec![((1, 2.), (6, 7.))]
-        );
-    }
-    #[test]
     #[ignore = "requires live market endpoints"]
     fn live() {
         tauri::async_runtime::block_on(async {
@@ -283,8 +231,8 @@ mod tests {
                     Ok(s) => println!(
                         "{code} {period} {} bars {} pivots {} zones",
                         s.bars.len(),
-                        s.pivots.len(),
-                        s.zones.len()
+                        s.standard.pivots.len(),
+                        s.standard.zones.len()
                     ),
                     Err(e) => failed.push((code, period, e)),
                 }

@@ -10,9 +10,19 @@ type Point = [number, number];
 export type Series = {
   name: string;
   bars: KLineData[];
+  adjusted: boolean;
+  standard: Analysis;
+  strict: Analysis;
+};
+export type Analysis = {
   pivots: Point[];
   zones: [Point, Point][];
-  adjusted: boolean;
+  signals: { point: Point; kind: string; buy: boolean }[];
+  alert: {
+    tone: "buy" | "sell" | "neutral";
+    tag: string;
+    message: string;
+  } | null;
   provisional: boolean;
 };
 
@@ -29,6 +39,48 @@ registerOverlay({
       borderSize: 1,
     },
   }),
+});
+
+registerOverlay({
+  name: "czscSignal",
+  totalStep: 2,
+  createPointFigures: ({ coordinates: [p], overlay, bounding }) => {
+    if (
+      !p ||
+      p.x < 0 ||
+      p.x > bounding.width ||
+      p.y < 0 ||
+      p.y > bounding.height
+    )
+      return [];
+    const { text, buy } = overlay.extendData;
+    const half = text.length * 6 + 6;
+    const below = p.y < 32 || (buy && p.y < bounding.height - 32);
+    return [
+      {
+        type: "text",
+        ignoreEvent: true,
+        attrs: {
+          x: Math.max(half, Math.min(p.x, bounding.width - half)),
+          y: p.y + (below ? 8 : -8),
+          text,
+          align: "center",
+          baseline: below ? "top" : "bottom",
+        },
+        styles: {
+          color: "#fff",
+          backgroundColor: buy ? "#c22d41" : "#007d69",
+          size: 11,
+          weight: 600,
+          borderRadius: 4,
+          paddingTop: 3,
+          paddingBottom: 3,
+          paddingLeft: 5,
+          paddingRight: 5,
+        },
+      },
+    ];
+  },
 });
 
 export function makeChart(node: HTMLElement) {
@@ -59,7 +111,13 @@ export function makeChart(node: HTMLElement) {
   return chart;
 }
 
-export function overlays(chart: Chart, s: Series, pen: boolean, zone: boolean) {
+export function overlays(
+  chart: Chart,
+  s: Analysis,
+  pen: boolean,
+  zone: boolean,
+  labels: boolean,
+) {
   chart.removeOverlay();
   const point = ([timestamp, value]: Point) => ({ timestamp, value });
   if (zone)
@@ -87,4 +145,33 @@ export function overlays(chart: Chart, s: Series, pen: boolean, zone: boolean) {
         },
       }),
     );
+
+  if (labels) {
+    const groups = new Map<
+      number,
+      { point: Point; buy: boolean; labels: string[] }
+    >();
+    for (const signal of s.signals) {
+      const ts = signal.point[0];
+      const group = groups.get(ts) ?? {
+        point: signal.point,
+        buy: signal.buy,
+        labels: [] as string[],
+      };
+      group.labels.push(signal.kind);
+      groups.set(ts, group);
+    }
+    for (const [ts, group] of groups) {
+      const pending = s.provisional && s.pivots.at(-1)?.[0] === ts;
+      chart.createOverlay({
+        name: "czscSignal",
+        lock: true,
+        points: [point(group.point)],
+        extendData: {
+          text: group.labels.join("·") + (pending ? "?" : ""),
+          buy: group.buy,
+        },
+      });
+    }
+  }
 }

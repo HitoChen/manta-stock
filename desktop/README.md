@@ -17,8 +17,16 @@ npm run tauri dev
 
 - macOS 勾选跟随后，在系统设置的隐私与安全性中授予辅助功能权限。通过 Swift 静态桥接共享 [Selection.swift](../Sources/Selection.swift)，无需录屏。
 - Windows 仅在同花顺为前台应用时，尝试从 UI Automation 焦点控件名称和窗口标题提取代码。自绘控件可能无法读取，请在实机核对切股结果。识别失败时可手动选股。
-- [czsc-core](https://github.com/waditu/czsc/tree/d650a1f/crates/czsc-core) 使用 Apache-2.0 协议，固定到 d650a1f。标准笔最短长度参数为 5，未完成的末笔用虚线表示。中枢沿用 Swift 的三笔重叠与延伸规则，包含末笔的中枢可能变化。上游与 Swift 自定义规则尚未完成全量比对。
-- 图表使用 [KLineChart](https://github.com/klinecharts/KLineChart) 内置成交量、MACD。严格笔、六类买卖点、盘中预警及旧版完整行情卡尚未迁移。
+
+## 缠论计算
+
+两端共用 [Rust 分析模块](src-tauri/src/market/chan.rs)，依赖固定到 [waditu/czsc d650a1f](https://github.com/waditu/czsc/tree/d650a1f/crates)（Apache-2.0）。Swift 仅用于 macOS 辅助功能桥接。
+
+- 标准笔调用 `czsc_core::analyze::CZSC`，最短长度为 5。严格笔使用同一引擎逐根更新，仅接受含两侧分型外翼跨度至少 7 根原始 K 线、顶分型低点高于底分型高点的笔。被拒候选退回待成笔序列，后续行情可继续延伸。
+- 中枢来自 `get_zs_seq`，只显示至少三笔、区间有正宽度且通过 `is_valid` 的结果。虚线表示未完成末笔，其信号带问号。历史标记定位到笔端点，实际识别时间更晚，后续行情可能改变结果。
+- “买卖点”显示 [czsc-signals 的 CXT 函数](https://github.com/waditu/czsc/blob/d650a1f/crates/czsc-signals/src/cxt.rs) 输出。一买和一卖采用 V221126，二买和二卖采用 V230320，三买和三卖采用 V230318，除倒数笔序号 di 外使用上游默认参数。与 1.x 的自定义背驰判定可能不同。
+- 盘中预警沿用 MantaStock 自定义阈值，结合中枢、末笔、最新价格及 CZSC MACD 计算。提示均未确认，刷新失败时暂停。切换严格笔无需重发网络请求。
+- 图表使用 [KLineChart](https://github.com/klinecharts/KLineChart) 内置成交量和 MACD 副图。旧版完整行情卡仍待迁移。
 
 ## 验证与本地打包
 
