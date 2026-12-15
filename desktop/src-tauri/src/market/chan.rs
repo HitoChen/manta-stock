@@ -3,7 +3,7 @@
 use super::{Candle, Point, RawBar, Serialize};
 use czsc_core::{
     analyze::{CZSC, utils::get_zs_seq},
-    objects::{bi::BI, mark::Mark},
+    objects::{bi::BI, direction::Direction, mark::Mark},
 };
 use czsc_signals::{
     cxt::{
@@ -26,20 +26,32 @@ fn accepts(bi: &BI) -> bool {
     matches!((first,last),(Some(a),Some(b)) if b.id-a.id>=6) && top.low > bottom.high
 }
 
-// CZSC::update_bar owns inclusion, fractals, stroke selection and rollback.
-// Restore the unaccepted candidate's prefix, keeping the shared end fractal
-// exactly once. The next update can then extend it to a qualifying extreme.
+// Undo one CZSC stroke without duplicating the two shared end-fractal bars.
+fn restore_last(engine: &mut CZSC) {
+    let mut candidate = engine.bi_list.pop().expect("stroke to restore");
+    let shared = candidate.fx_b.elements[0].dt;
+    candidate.bars.retain(|b| b.dt < shared);
+    candidate.bars.append(&mut engine.bars_ubi);
+    engine.bars_ubi = candidate.bars;
+}
+
 pub(super) fn strict_czsc(raw: &[RawBar]) -> CZSC {
     let mut engine = CZSC::new(vec![raw[0].clone()], raw.len(), 5);
     for bar in &raw[1..] {
         let count = engine.bi_list.len();
         engine.update_bar(bar.clone());
         if engine.bi_list.len() > count && !accepts(&engine.bi_list[count]) {
-            let mut candidate = engine.bi_list.pop().unwrap();
-            let shared = candidate.fx_b.elements[0].dt;
-            candidate.bars.retain(|b| b.dt < shared);
-            candidate.bars.append(&mut engine.bars_ubi);
-            engine.bars_ubi = candidate.bars;
+            restore_last(&mut engine);
+            // update_bar checked the new candidate for invalidation. Once
+            // rejected, the same candle can also break the preceding stroke.
+            if let (Some(bi), Some(tail)) = (engine.bi_list.last(), engine.bars_ubi.last())
+                && match bi.direction {
+                    Direction::Up => tail.high > bi.get_high(),
+                    Direction::Down => tail.low < bi.get_low(),
+                }
+            {
+                restore_last(&mut engine);
+            }
         }
     }
     engine
@@ -116,7 +128,8 @@ fn signals(engine: &CZSC) -> Vec<Signal> {
 
 pub(super) fn analyze(bars: &[Candle], engine: CZSC) -> Analysis {
     let bis = &engine.bi_list;
-    let provisional = engine.get_finished_bis().len() < bis.len();
+    let finished = engine.get_finished_bis();
+    let provisional = finished.len() < bis.len();
     let p: Vec<_> = bis
         .first()
         .map(|b| &b.fx_a)
@@ -133,7 +146,8 @@ pub(super) fn analyze(bars: &[Candle], engine: CZSC) -> Analysis {
     let pivots = p.iter().map(|v| (bars[v.i].timestamp, v.price)).collect();
     let mut zones = vec![];
     let mut latest = None;
-    for zs in get_zs_seq(bis) {
+    // Match upstream CZSC.zs_list. An unfinished stroke may be drawn but cannot form a zone.
+    for zs in get_zs_seq(&finished) {
         if zs.bis.len() < 3 || !zs.is_valid() || zs.zg <= zs.zd {
             continue;
         }
@@ -304,6 +318,53 @@ mod tests {
                 .collect();
             assert!(!CZSC::new(bars.clone(), bars.len(), 5).bi_list.is_empty());
             assert_eq!(strict_czsc(&bars).bi_list.len(), count, "{values:?}");
+        }
+    }
+    #[test]
+    fn rejected_reversal_cannot_mask_a_new_extreme() {
+        for sign in [1., -1.] {
+            let bars: Vec<_> = [10., 8., 10., 12., 14., 16., 14., 12., 14., 17., 14.]
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| raw(i, 30. + sign * v, 1.))
+                .collect();
+            // The short reversal 5 -> 7 fails strict acceptance. At 9 the
+            // original 1 -> 5 is broken, then 10 confirms the extended 1 -> 9.
+            assert_eq!(strict_czsc(&bars[..9]).bi_list.len(), 1);
+            assert!(strict_czsc(&bars[..10]).bi_list.is_empty());
+            let engine = strict_czsc(&bars);
+            assert_eq!(engine.bi_list.len(), 1);
+            assert_eq!(engine.bi_list[0].start_dt(), bars[1].dt);
+            assert_eq!(engine.bi_list[0].end_dt(), bars[9].dt);
+        }
+    }
+
+    #[test]
+    fn provisional_third_stroke_does_not_create_a_zone_or_alert() {
+        let raw: Vec<_> = [3., 1., 4., 7., 5., 3., 4., 6., 4., 3., 2.]
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| raw(i, v, 1.))
+            .collect();
+        for n in [9, 11] {
+            let engine = CZSC::new(raw[..n].to_vec(), n, 5);
+            assert_eq!(engine.bi_list.len(), 3);
+            let bars: Vec<_> = raw[..n]
+                .iter()
+                .map(|b| Candle {
+                    timestamp: b.dt.timestamp_millis(),
+                    open: b.open,
+                    high: b.high,
+                    low: b.low,
+                    close: b.close,
+                    volume: b.vol,
+                })
+                .collect();
+            let result = analyze(&bars, engine);
+            assert_eq!(result.pivots.len(), 4);
+            assert_eq!(result.provisional, n == 9);
+            assert_eq!(result.zones.len(), usize::from(n == 11));
+            assert_eq!(result.alert.is_some(), n == 11);
         }
     }
     #[test]

@@ -28,8 +28,8 @@ macOS 开启跟随且缺少权限时，每次启动最多主动提示一次。�
 
 两端共用 [Rust 分析模块](src-tauri/src/market/chan.rs)，依赖固定到 [waditu/czsc d650a1f](https://github.com/waditu/czsc/tree/d650a1f/crates)（Apache-2.0）。Swift 仅用于 macOS 辅助功能桥接。
 
-- 标准笔调用 `czsc_core::analyze::CZSC`，最短长度为 5。严格笔使用同一引擎逐根更新，仅接受含两侧分型外翼跨度至少 7 根原始 K 线、顶分型低点高于底分型高点的笔。被拒候选退回待成笔序列，后续行情可继续延伸。
-- 中枢来自 `get_zs_seq`，只显示至少三笔、区间有正宽度且通过 `is_valid` 的结果。虚线表示未完成末笔，其信号带问号。历史标记定位到笔端点，实际识别时间更晚，后续行情可能改变结果。
+- 标准笔调用 `czsc_core::analyze::CZSC`，最短长度为 5。严格笔使用同一引擎逐根更新，仅接受含两侧分型外翼跨度至少 7 根原始 K 线、顶分型低点高于底分型高点的笔。候选笔被拒后退回待成笔序列，并用同一根 K 线复查上一笔是否被破坏。
+- 中枢遵循 [CZSC 上游测试](https://github.com/waditu/czsc/blob/d650a1f/tests/unit/test_structure_analysis_api.py#L110-L116)，将 `get_finished_bis()` 返回的已完成笔传给 `get_zs_seq`。未完成的末笔不参与中枢计算。只显示至少三笔、区间有正宽度且通过 `is_valid` 的结果。虚线表示未完成末笔，其信号带问号。历史标记定位到笔端点，实际识别时间更晚，后续行情可能改变结果。图表显示当前笔序列上的信号，历史上出现过又因笔回退而消失的信号不保留。
 - “买卖点”显示 [czsc-signals 的 CXT 函数](https://github.com/waditu/czsc/blob/d650a1f/crates/czsc-signals/src/cxt.rs) 输出。一买和一卖采用 V221126，二买和二卖采用 V230320，三买和三卖采用 V230318，除倒数笔序号 di 外使用上游默认参数。与 1.x 的自定义背驰判定可能不同。
 - 盘中预警沿用 MantaStock 自定义阈值，结合中枢、末笔、最新价格及 CZSC MACD 计算。提示均未确认，刷新失败时暂停。切换严格笔无需重发网络请求。
 - 图表使用 [KLineChart](https://github.com/klinecharts/KLineChart) 内置成交量和 MACD 副图。旧版完整行情卡仍待迁移。
