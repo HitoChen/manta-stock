@@ -36,9 +36,9 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
 # 需要联网，四条行情路径
 cargo test --locked --manifest-path src-tauri/Cargo.toml --lib live -- --ignored --nocapture
 # macOS
-npm run tauri build -- --debug --bundles app
+./build-mac.sh
 # Windows
 npm run tauri build -- --debug --bundles nsis
 ```
 
-产物位于 `src-tauri/target/debug/bundle`。这些是内部调试包，未配置正式签名或公证。GitHub Actions 在推送 v2 后分别执行两个平台的构建，Windows 安装包可从对应工作流下载。
+macOS 本地调试包输出到 `../dist/MantaStock V2.app`。构建脚本优先使用钥匙串中的 Developer ID Application 签名，可用 `MANTA_SIGN_ID` 指定固定证书。调试包未公证。首次从临时签名切换或更换证书后，旧的辅助功能授权可能失效。开启跟随后，点「打开辅助功能」，移除失效的旧条目，再点「定位当前应用」将本次构建的应用拖入列表并开启。无需录屏权限。Windows 产物位于 `src-tauri/target/debug/bundle`。GitHub Actions 在推送 v2 后分别执行两个平台的构建，Windows 安装包可从对应工作流下载。

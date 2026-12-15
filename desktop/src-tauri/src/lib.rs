@@ -37,9 +37,26 @@ async fn follow() -> Result<String, String> {
         .map_err(|_| "跟随失败".to_string())?
 }
 
+#[tauri::command]
+fn accessibility_settings(reveal: bool) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        unsafe extern "C" {
+            fn manta_accessibility_settings(reveal: bool);
+        }
+        manta_accessibility_settings(reveal);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = reveal;
+}
+
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![market::series, follow])
+        .invoke_handler(tauri::generate_handler![
+            market::series,
+            follow,
+            accessibility_settings
+        ])
         .run(tauri::generate_context!())
         .expect("MantaStock 启动失败");
 }

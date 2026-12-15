@@ -35,6 +35,12 @@ function App() {
     [data, setData] = useState<Series>();
   const [follow, setFollow] = useState(localStorage.follow === "true"),
     [reason, setReason] = useState("");
+  const needsPermission = follow && reason === "AX_PERMISSION_REQUIRED";
+  function permissionAction(reveal: boolean) {
+    invoke("accessibility_settings", { reveal }).catch(() =>
+      setStatus("请手动打开系统设置 → 隐私与安全性 → 辅助功能"),
+    );
+  }
   const [pin, setPin] = useState(localStorage.pin === "true"),
     [pen, setPen] = useState(true),
     [zone, setZone] = useState(true);
@@ -69,7 +75,11 @@ function App() {
   }, [pin]);
   useEffect(() => {
     localStorage.follow = String(follow);
-    if (!follow) return;
+    if (!follow) {
+      setReason("");
+      return;
+    }
+    setReason("正在连接同花顺…");
     let active = true,
       timer: number;
     async function poll() {
@@ -242,6 +252,19 @@ function App() {
           回到最新
         </button>
       </nav>
+      {needsPermission && (
+        <div className="permission" role="alert">
+          <div>
+            <strong>跟随已暂停 · 需要辅助功能权限</strong>
+            <div>
+              请允许当前版本的
+              MantaStock。若已开启仍无效，请移除旧条目，再把当前应用拖入列表并开启。
+            </div>
+          </div>
+          <button onClick={() => permissionAction(true)}>定位当前应用</button>
+          <button onClick={() => permissionAction(false)}>打开辅助功能</button>
+        </div>
+      )}
       <aside
         role="status"
         className={stale ? "neutral" : (analysis?.alert?.tone ?? "neutral")}
@@ -267,8 +290,9 @@ function App() {
       <div ref={node} className="chart" />
       <footer>
         <span>
-          {follow ? reason : "手动选股"} · {data?.bars.length ?? 0} 根 · CZSC{" "}
-          {analysis?.signals.length ?? 0} 个信号
+          {needsPermission ? "等待授权" : follow ? reason : "手动选股"} ·{" "}
+          {data?.bars.length ?? 0} 根 · CZSC {analysis?.signals.length ?? 0}{" "}
+          个信号
           {labels && analysis?.provisional ? " · ? 未确认" : ""}
         </span>
         <span>{status}</span>

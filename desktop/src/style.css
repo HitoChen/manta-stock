@@ -136,3 +136,26 @@ aside.sell {
     padding-block: 4px;
   }
 }
+.permission {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: #fff6e6;
+  color: #724318;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.permission > div {
+  flex: 1;
+}
+.permission button {
+  border-color: #d7b888;
+  background: white;
+  color: #724318;
+}
+.permission button:last-child {
+  background: #844813;
+  color: white;
+  border-color: #844813;
+}
