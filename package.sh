@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 
 ARCH="${1:-arm64}"
 APP_NAME="MantaStock"
-VERSION="1.0.0"
+VERSION="1.0.5"
 BUNDLE_ID="local.xiyan.Chan"
 DIST_DIR="dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME-$ARCH.app"
@@ -62,8 +62,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>LSUIElement</key><true/>
+<key>CFBundleVersion</key><string>6</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

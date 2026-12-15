@@ -3,6 +3,7 @@ import Foundation
 struct Bar: Equatable {
     let date: String
     let o, c, h, l: Double
+    var activity = TradingActivity()
     init(date: String, o: Double, c: Double, h: Double, l: Double) {
         self.date = date
         self.o = o
@@ -204,10 +205,16 @@ struct Signal: Equatable {
     let isBuy: Bool
 }
 
-// Standard MACD histogram (2 * (DIF - DEA)) for Chan divergence area comparison.
-func macdHistogram(_ bars: [Bar]) -> [Double] {
+struct MACDPoint {
+    let diff: Double
+    let dea: Double
+    var histogram: Double { 2 * (diff - dea) }
+}
+
+func macdSeries(_ bars: [Bar]) -> [MACDPoint] {
     guard !bars.isEmpty else { return [] }
-    var hist = [Double](repeating: 0, count: bars.count)
+    var points = [MACDPoint]()
+    points.reserveCapacity(bars.count)
     var ema12 = bars[0].c
     var ema26 = bars[0].c
     var dea = 0.0
@@ -220,9 +227,24 @@ func macdHistogram(_ bars: [Bar]) -> [Double] {
         ema26 = ema26 + (close - ema26) * k26
         let dif = ema12 - ema26
         dea = dea + (dif - dea) * k9
-        hist[i] = 2.0 * (dif - dea)
+        points.append(MACDPoint(diff: dif, dea: dea))
     }
-    return hist
+    return points
+}
+
+// Chart and divergence analysis share the same EMA seed and parameters.
+func macdHistogram(_ bars: [Bar]) -> [Double] {
+    macdSeries(bars).map(\.histogram)
+}
+
+func volumeAverage(_ bars: [Bar], period: Int) -> [Double?] {
+    precondition(period > 0)
+    var sum = 0.0, count = 0
+    return bars.indices.map { i in
+        if let v = bars[i].activity.volume { sum += v; count += 1 }
+        if i >= period, let v = bars[i - period].activity.volume { sum -= v; count -= 1 }
+        return count == period ? sum / Double(period) : nil
+    }
 }
 
 private func strokeForce(_ bars: [Bar], _ hist: [Double], from: Pivot, to: Pivot) -> (amp: Double, macdArea: Double) {

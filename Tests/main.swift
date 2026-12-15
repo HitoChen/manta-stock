@@ -170,3 +170,178 @@ do {
 }
 
 print("PASS: CZSC inclusion/fractals/strokes, zones, six MACD signals, liveAlert, A/H/BJ daily & intraday feed parsing")
+
+// Regressions from Tencent's historical weekly/monthly qfq responses.
+for (code, period, first) in [
+    ("sz300450", KlinePeriod.week, ["2015-05-22", "-0.902", "-0.030", "-0.030", "-0.902"]),
+    ("sz300450", .month, ["2015-05-29", "-0.902", "1.394", "1.394", "-0.902"]),
+    ("sh600592", .month, ["2004-08-31", "0.110", "0.114", "0.229", "-0.071"])
+] {
+    let rows = [first, ["2026-12-15", "13", "14", "15", "12"]]
+    let json = try JSONSerialization.data(withJSONObject: ["data": [code: [period.qfqKey: rows]]])
+    let parsed = try parseSeries(json, code: code, period: period)
+    precondition(parsed.adjusted && parsed.bars.count == 2 && parsed.bars.first!.l < 0)
+    precondition(pens(parsed.bars).isEmpty)
+    let raw = try JSONSerialization.data(withJSONObject: ["data": [code: [period.rawKey: rows]]])
+    precondition((try? parseSeries(raw, code: code, period: period)) == nil)
+}
+
+for (value, expected) in [
+    ("股票：先导智能（300450）", "sz300450"), ("龙溪股份600592", "sh600592"),
+    ("sz300450", "sz300450"), ("600592.SH", "sh600592"), ("HK700", "hk00700"),
+    ("00700.hk", "hk00700"), ("BJ:920001", "bj920001"), ("430047", "bj430047")
+] {
+    precondition(symbol(value) == expected, value)
+}
+for value in ["20261215", "13.300450", "300450.25", "x6005929", "HK00000"] {
+    precondition(symbol(value) == nil, value)
+}
+print("PASS: nonpositive historical qfq, short series, ticker recognition")
+
+// Optional offline replay of complete provider responses captured locally.
+for file in CommandLine.arguments.dropFirst() {
+    let url = URL(fileURLWithPath: file)
+    let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: ",")
+    let series = try parseSeries(Data(contentsOf: url), code: parts[0], period: KlinePeriod(rawValue: parts[1])!)
+    for strict in [true, false] {
+        let pivots = pens(series.bars, strict: strict)
+        let z = zones(Array(pivots.dropLast()))
+        let sig = signals(pivots, z, bars: series.bars)
+        _ = liveAlert(bars: series.bars, pivots: pivots, zones: z, signals: sig)
+    }
+    print("PASS: \(url.lastPathComponent) \(series.bars.count) bars")
+}
+
+// Trackpad deltas arrive in points, not bars. Keep small movements and
+// never turn diagonal movement into an accidental zoom.
+do {
+    var view = ChartViewport()
+    view.update(total: 640)
+    precondition(view.range == 540..<640)
+    for _ in 0..<80 { view.scroll(x: 0.5, y: 0.1, width: 800) }
+    precondition(view.range == 535..<635)
+    view.scroll(x: 8, y: 25, width: 800)
+    precondition(view.range == 534..<634)
+    view.beginScroll()
+    view.scroll(x: 0, y: 6, width: 800)
+    view.scroll(x: 100, y: 1, width: 800)
+    precondition(view.range == 534..<634)
+    view.beginScroll()
+    view.scroll(x: -100, y: 0, width: 800)
+    precondition(view.distanceFromLatest == 0)
+    view.zoom(factor: 0.6, anchor: 0.25)
+    precondition(view.range == 550..<610)
+    view.update(total: 641, keepingRightIndex: 609)
+    precondition(view.range == 550..<610)
+    view.latest()
+    precondition(view.range == 581..<641)
+    view.pan(points: 1e5, width: 800)
+    precondition(view.range == 0..<60)
+    view.zoom(factor: 20, anchor: 0.5)
+    precondition(view.range == 0..<280)
+    view.zoom(factor: 0.001, anchor: 0)
+    precondition(view.range == 0..<25)
+    view.reset()
+    precondition(view.range == 541..<641)
+    for _ in 0..<100 { view.zoom(factor: exp(-0.001), anchor: 1) }
+    precondition(view.range.count == 90 && view.distanceFromLatest == 0)
+    for n in [0, 1, 17, 25, 26, 200, 640] {
+        view.update(total: n)
+        view.reset()
+        for i in 1...1000 {
+            view.zoom(factor: exp(sin(Double(i)) * 0.1), anchor: 0.5)
+            view.pan(points: cos(Double(i)) * 20, width: 740)
+            precondition(view.range.lowerBound >= 0 && view.range.upperBound <= n)
+            precondition(view.range.count >= min(n, 25) && view.range.count <= min(n, 280))
+        }
+    }
+    print("PASS: smooth pan, direction lock, anchored zoom, historical refresh, latest, reset, series bounds")
+}
+
+// Match the reference day using actual same-date activity, independent of the viewport.
+do {
+    let sample = Data(#"quotebridge_v6_line_hs_300450_01_2026({"data":"20261030,29.16,31.45,29.16,30.45,72775863,2200473300.00,4.667,,55500.00,1689975;20261029,29.61,30.01,29.00,29.15,36018682,1060675960.00,2.310"})"#.utf8)
+    let records = try parseTHSActivity(sample, ticker: "300450", segment: "2026")
+    let day = Bar(date: "2026-10-30", o: 29.16, c: 30.45, h: 31.45, l: 29.16)
+    let rows = CandleDetails.rows(bar: day, previous: 29.15, activity: records[day.date], hk: false)
+    precondition(rows.map(\.text) == ["20261030", "29.16", "30.45", "31.45", "29.16", "4.46%", "7.86%",
+                                     "72.78万", "22.00亿", "4.67%", "555手", "169.00万"])
+    precondition(rows[1...5].allSatisfy { $0.tone == .up })
+    precondition(records["2026-10-29"]?.afterVolume == nil)
+    precondition((try? parseTHSActivity(sample, ticker: "600592", segment: "2026")) == nil)
+    let unavailable = CandleDetails.rows(bar: day, previous: nil, activity: nil, hk: false)
+    precondition(unavailable[5...].allSatisfy { $0.text == "—" })
+    let today = Data(#"quotebridge_v6_line_hs_300450_01_today({"hs_300450":{"1":"20261215","11":"28.79","13":53843295,"19":"1539832300.00","74":"22500.00","1968584":"3.453"}})"#.utf8)
+    let quote = try parseTHSActivity(today, ticker: "300450", segment: "today")["2026-12-15"]
+    precondition(quote?.afterVolume == 225 && quote?.afterAmount == 647775 && quote?.turnover == 3.453)
+    let em = Data(#"{"data":{"klines":["2026-12-15 09:35,27.8,28.79,29.06,27.72,538433,1539832291.97,4.78,2.67,0.75,3.45"]}}"#.utf8)
+    let minute = try parseEastMoneySeries(em).bars[0]
+    precondition(minute.activity.volume == 538433 && minute.activity.amount == 1539832291.97)
+    let intraday = CandleDetails.rows(bar: minute, previous: 30, activity: nil, hk: true)
+    precondition(intraday[0].text == "20261215 09:35" && intraday[2].tone == .down && intraday[9].text == "3.45%")
+    print("PASS: 12 hover fields, date matching, volume units, missing values, price colors and intraday metrics")
+}
+
+do {
+    var input = priceBars([10,11,12,13,14,15,16,17,18,19], width: 0)
+    for i in input.indices { input[i].activity.volume = Double(i + 1) }
+    let ma5 = volumeAverage(input, period: 5)
+    let ma10 = volumeAverage(input, period: 10)
+    precondition(ma5[3] == nil && ma5[4] == 3 && ma5[9] == 8 && ma10[9] == 5.5)
+    input[3].activity.volume = nil
+    precondition(volumeAverage(input, period: 5)[4] == nil && volumeAverage(input, period: 5)[8] == 7)
+    let points = macdSeries(input)
+    let diff = 2.0 / 13.0 - 2.0 / 27.0
+    precondition(points[0].histogram == 0 && abs(points[1].diff - diff) < 1e-10)
+    precondition(abs(points[1].dea - diff / 5) < 1e-10 && abs(points[1].histogram - 1.6 * diff) < 1e-10)
+    precondition(macdHistogram(input) == points.map(\.histogram))
+    precondition(macdSeries([]).isEmpty)
+    print("PASS: MA5, MA10, missing volume, MACD(12,26,9), DIFF, DEA and Chan histogram parity")
+}
+
+// Tencent extended daily fields are %, 万元. Minute columns have other meanings.
+do {
+    let hk = Data(#"{"data":{"hk03690":{"day":[["2026-10-08","70.150","69.400","71.200","69.100","22673514.00",{},"0.41","158464.80","0.000","0.000"]]}}}"#.utf8)
+    let day = try parseSeries(hk, code: "hk03690").bars[0]
+    let rows = CandleDetails.rows(bar: day, previous: 70.15, activity: nil, hk: true)
+    precondition(rows.suffix(5).map(\.text) == ["2267.35万股", "15.85亿港元", "0.41%", "不适用", "不适用"])
+    let minute = Data(#"{"data":{"sz159278":{"m5":[["202610080935",1,1,1,1,123,{},"4","5"]]}}}"#.utf8)
+    let m = try parseSeries(minute, code: "sz159278", period: .m5).bars[0]
+    precondition(m.activity == TradingActivity(volume: 123))
+    let raw = Data(#"quotebridge_v6_line_hs_159278_00_2026({"data":"20261008,0.899,0.900,0.858,0.864,129726200,113563147.000,6.351,,3400.000,2937.6"})"#.utf8)
+    let trade = try parseTHSActivity(raw, ticker: "159278", segment: "2026", adjustment: "00")[day.date]!
+    precondition(trade.afterAmount == 2937.6 && trade.afterVolume == 34 && trade.turnover == 6.351)
+    precondition(day.activity.fillingGaps(from: trade) == day.activity)
+    print("PASS: HK amount, turnover, after-hours applicability, THS lots and minute isolation")
+}
+
+do {
+    func snapshot(hk: Bool, stamp: String, volume: String, cap: String = "3939.8381") throws -> Bar {
+        let code = hk ? "hk03690" : "sh588080"
+        var quote = Array(repeating: "", count: 71)
+        quote[3] = hk ? "70.400" : "1.374"
+        quote[30] = stamp
+        quote[36] = volume
+        quote[38] = hk ? "0" : "6.56"
+        quote[44] = cap
+        quote[57] = "609133.5335"
+        quote[58] = "135.1054"
+        quote[59] = "9833"
+        quote[70] = "5596360975.00"
+        let row = hk ? ["2026-12-15","71.3","70.4","71.4","69.7","23911008","","0","168124.98"] :
+                       ["2026-12-15","1.35","1.37","1.39","1.35","44469991"]
+        let item: [String: Any] = ["day": [row], "qt": [code: quote]]
+        let data = try JSONSerialization.data(withJSONObject: ["data": [code: item]])
+        return try parseSeries(data, code: code).bars[0]
+    }
+    let hk = try snapshot(hk: true, stamp: "2026/12/15 15:46:18", volume: "23911008")
+    precondition(CandleDetails.rows(bar: hk, previous: nil, activity: nil, hk: true)[9].text == "≈0.43%")
+    let invalid = try snapshot(hk: true, stamp: "2026/12/15 15:46:18", volume: "23911008", cap: "1")
+    precondition(invalid.activity.turnover == nil)
+    let etf = try snapshot(hk: false, stamp: "20261215154600", volume: "44469991")
+    precondition(etf.activity.turnover == 6.56 && etf.activity.afterVolume == 9833 && etf.c == 1.37)
+    let old = try snapshot(hk: false, stamp: "20261214154600", volume: "44469991")
+    let diff = try snapshot(hk: false, stamp: "20261215154600", volume: "44000000")
+    precondition(old.activity.afterVolume == nil && diff.activity.amount == nil)
+    print("PASS: live ETF snapshot, HK estimate, cap, timestamp and volume guards")
+}
