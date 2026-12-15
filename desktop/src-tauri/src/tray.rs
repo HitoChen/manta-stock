@@ -1,6 +1,6 @@
 use tauri::{
     App, AppHandle, Emitter, Manager,
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem, SubmenuBuilder},
     tray::TrayIconBuilder,
 };
 
@@ -12,9 +12,48 @@ pub fn show(app: &AppHandle) {
     }
 }
 
+pub fn install_app_menu(app: &App) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let settings = MenuItem::with_id(app, "settings", "设置…", true, Some("CmdOrCtrl+,"))?;
+        let app_sub = SubmenuBuilder::new(app, "MantaStock")
+            .about(None)
+            .separator()
+            .item(&settings)
+            .separator()
+            .services()
+            .separator()
+            .hide()
+            .hide_others()
+            .show_all()
+            .separator()
+            .quit()
+            .build()?;
+        let edit_sub = SubmenuBuilder::new(app, "编辑")
+            .undo()
+            .redo()
+            .separator()
+            .cut()
+            .copy()
+            .paste()
+            .select_all()
+            .build()?;
+        let win_sub = SubmenuBuilder::new(app, "窗口")
+            .minimize()
+            .close_window()
+            .build()?;
+        let menu = Menu::with_items(app, &[&app_sub, &edit_sub, &win_sub])?;
+        app.set_menu(menu)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+    Ok(())
+}
+
 pub fn install(app: &App) -> tauri::Result<()> {
     let item = |id: &str, title: &str| MenuItem::with_id(app, id, title, true, None::<&str>);
     let open = item("show", "显示 MantaStock")?;
+    let settings = item("settings", "设置…")?;
     let refresh = item("refresh", "刷新当前股票")?;
     let follow = item("follow", "开启 / 暂停跟随")?;
     let pin = item("pin", "切换置顶")?;
@@ -26,6 +65,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         app,
         &[
             &open,
+            &settings,
             &refresh,
             &follow,
             &pin,
@@ -56,6 +96,10 @@ pub fn install(app: &App) -> tauri::Result<()> {
     }
     tray.on_menu_event(|app, event| match event.id.as_ref() {
         "show" => show(app),
+        "settings" => {
+            show(app);
+            let _ = app.emit("tray-action", "settings");
+        }
         "quit" => app.exit(0),
         "accessibility" => super::accessibility_settings(false),
         action @ ("refresh" | "follow" | "pin") => {

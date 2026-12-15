@@ -52,10 +52,18 @@ fn accessibility_settings(reveal: bool) {
 }
 
 pub fn run() {
+    use tauri::Emitter;
     tauri::Builder::default()
         .setup(|app| {
+            tray::install_app_menu(app)?;
             tray::install(app)?;
             Ok(())
+        })
+        .on_menu_event(|app, event| {
+            if event.id.as_ref() == "settings" {
+                tray::show(app);
+                let _ = app.emit("tray-action", "settings");
+            }
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

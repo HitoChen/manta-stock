@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { dispose, type Chart } from "klinecharts";
-import { makeChart, overlays, type Series } from "./chart";
+import { DomPosition, dispose, type Chart } from "klinecharts";
+import {
+  applyChartTheme,
+  indicatorPanes,
+  makeChart,
+  overlays,
+  transitionChart,
+  type Series,
+} from "./chart";
+import { SettingsModal } from "./SettingsModal";
 import logo from "./logo.png";
 import "./style.css";
 
@@ -27,13 +35,35 @@ function symbol(input: string) {
   return /^(4|8|920)/.test(s) ? "bj" + s : "";
 }
 
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+
 function App() {
+  const [theme, setTheme] = useState(() =>
+    ["light", "dark"].includes(localStorage.theme) ? localStorage.theme : "system",
+  );
+  const [systemDark, setSystemDark] = useState(systemTheme.matches);
+  const dark = theme === "system" ? systemDark : theme === "dark";
+  useEffect(() => {
+    const sync = () => setSystemDark(systemTheme.matches);
+    systemTheme.addEventListener("change", sync);
+    sync();
+    return () => systemTheme.removeEventListener("change", sync);
+  }, []);
+  useEffect(() => {
+    localStorage.theme = theme;
+  }, [theme]);
   const node = useRef<HTMLDivElement>(null),
     chart = useRef<Chart | null>(null);
   const [code, setCode] = useState(localStorage.code || "sh600519"),
     [input, setInput] = useState("");
   const [period, setPeriod] = useState("day"),
-    [data, setData] = useState<Series>();
+    [data, setData] = useState<Series & { code: string; period: string }>();
+  const snapshot = useRef<HTMLCanvasElement>(null);
+  const displayed = useRef("");
+  const switching = data?.code !== code || data?.period !== period;
+  const target =
+    code.toUpperCase() + " · " + periods[period as keyof typeof periods];
+  const [loading, setLoading] = useState(true);
   const [follow, setFollow] = useState(localStorage.follow === "true"),
     [reason, setReason] = useState("");
   const needsPermission = follow && reason === "AX_PERMISSION_REQUIRED";
@@ -47,6 +77,11 @@ function App() {
     [zone, setZone] = useState(true);
   const [strict, setStrict] = useState(localStorage.strict === "true");
   const [labels, setLabels] = useState(localStorage.labels !== "false");
+  const panes = useRef<ReturnType<typeof indicatorPanes> | null>(null);
+  const dividers = useRef<HTMLDivElement>(null);
+  const [volume, setVolume] = useState(localStorage.volume !== "false");
+  const [macd, setMacd] = useState(localStorage.macd !== "false");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [stale, setStale] = useState(false);
   const analysis = strict ? data?.strict : data?.standard;
   useEffect(() => {
@@ -60,21 +95,63 @@ function App() {
       if (payload === "refresh") setRefresh((x) => x + 1);
       if (payload === "follow") setFollow((x) => !x);
       if (payload === "pin") setPin((x) => !x);
+      if (payload === "settings") setSettingsOpen(true);
     });
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
     return () => {
+      window.removeEventListener("keydown", onKey);
       void pending.then((unlisten) => unlisten());
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = node.current!;
     const c = (chart.current = makeChart(el));
+    panes.current = indicatorPanes(c);
     const observer = new ResizeObserver(() => c.resize());
     observer.observe(el);
     return () => {
       observer.disconnect();
+      panes.current = null;
       dispose(el);
     };
   }, []);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    snapshot.current!.getAnimations().forEach((animation) => animation.cancel());
+    applyChartTheme(chart.current!, dark);
+  }, [dark]);
+  useLayoutEffect(() => {
+    const c = chart.current!;
+    const controls = dividers.current!;
+    if (displayed.current) transitionChart(node.current!, snapshot.current!);
+    panes.current?.(volume, macd);
+    // A collapsed pane shares the next visible divider, or the time axis.
+    const align = () => {
+      const axis = c.getSize("x_axis_pane")?.top ?? 0;
+      const lower = c.getSize("MACD")?.top ?? axis;
+      const upper = c.getSize("VOL")?.top ?? lower;
+      const yAxisW = c.getSize("candle_pane", DomPosition.YAxis)?.width ?? 64;
+      controls.style.setProperty("--vol-top", upper + "px");
+      controls.style.setProperty("--macd-top", lower + "px");
+      controls.style.setProperty("--pane-right", Math.round(yAxisW) + 10 + "px");
+      controls.classList.toggle("joined", lower - upper < 40);
+    };
+    const observer = new ResizeObserver(align);
+    for (const id of ["candle_pane", "VOL", "MACD", "x_axis_pane"]) {
+      const pane = c.getDom(id);
+      if (pane) observer.observe(pane);
+    }
+    align();
+    localStorage.volume = String(volume);
+    localStorage.macd = String(macd);
+    return () => observer.disconnect();
+  }, [volume, macd]);
   useEffect(() => {
     getCurrentWindow()
       .setAlwaysOnTop(pin)
@@ -111,17 +188,15 @@ function App() {
       clearTimeout(timer);
     };
   }, [follow]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     localStorage.code = code;
-    setData(undefined);
-    setStale(false);
-    chart.current!.removeOverlay();
-    chart.current!.clearData();
-  }, [code, period]);
-  useEffect(() => {
+    const key = code + ":" + period;
     let active = true,
       timer: number;
     async function load() {
+      const replace = displayed.current !== key;
+      setLoading(replace);
+      if (replace) setStale(false);
       setStatus("更新中…");
       try {
         const next = await invoke<Series>("series", { code, period });
@@ -129,18 +204,26 @@ function App() {
         const c = chart.current!,
           old = c.getDataList();
         if (
+          !replace &&
           old.length === next.bars.length &&
           old
             .slice(0, -1)
             .every((b, i) => JSON.stringify(b) === JSON.stringify(next.bars[i]))
         ) {
           c.updateData(next.bars.at(-1)!);
-        } else c.applyNewData(next.bars);
-        setData(next);
+        } else {
+          if (replace && displayed.current)
+            transitionChart(node.current!, snapshot.current!);
+          c.applyNewData(next.bars);
+        }
+        displayed.current = key;
+        setData({ ...next, code, period });
+        setLoading(false);
         setStale(false);
         setStatus("更新于 " + new Date().toLocaleTimeString("zh-CN"));
       } catch (e) {
         if (active) {
+          setLoading(false);
           setStale(true);
           setStatus(String(e));
         }
@@ -154,11 +237,11 @@ function App() {
       clearTimeout(timer);
     };
   }, [code, period, refresh]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!analysis) return;
     const c = chart.current!;
-    overlays(c, analysis, pen, zone, labels);
-  }, [analysis, pen, zone, labels]);
+    overlays(c, analysis, pen, zone, labels, dark);
+  }, [analysis, pen, zone, labels, dark]);
   const last = data?.bars.at(-1),
     prev = data?.bars.at(-2);
   const pct =
@@ -169,7 +252,6 @@ function App() {
     <main>
       <header>
         <img src={logo} width="30" />
-        <strong>MantaStock</strong>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -192,25 +274,24 @@ function App() {
           />
         </form>
         <span className="space" />
-        <button aria-pressed={follow} onClick={() => setFollow(!follow)}>
-          跟随同花顺
-        </button>
-        <button aria-pressed={pin} onClick={() => setPin(!pin)}>
-          置顶
-        </button>
         <button onClick={() => setRefresh((x) => x + 1)}>刷新</button>
       </header>
       <section>
         <b>{data?.name}</b>
-        <small>{code.toUpperCase()}</small>
+        <small>
+          {(data?.code ?? code).toUpperCase()}
+          {switching &&
+            data &&
+            " · " + periods[data.period as keyof typeof periods]}
+        </small>
         <strong
           style={{
             color:
               pct === undefined || pct === 0
                 ? "inherit"
                 : pct > 0
-                  ? "#d53646"
-                  : "#008970",
+                  ? "var(--up)"
+                  : "var(--down)",
           }}
         >
           {last?.close.toFixed(3)}{" "}
@@ -227,7 +308,9 @@ function App() {
             new Date(last.timestamp).toLocaleString("zh-CN", {
               timeZone: "Asia/Shanghai",
               dateStyle: "medium",
-              timeStyle: /^m\d/.test(period) ? "short" : undefined,
+              timeStyle: /^m\d/.test(data?.period ?? period)
+                ? "short"
+                : undefined,
             })}{" "}
           {data?.adjusted ? "前复权" : ""}
         </small>
@@ -278,9 +361,15 @@ function App() {
       )}
       <aside
         role="status"
-        className={stale ? "neutral" : (analysis?.alert?.tone ?? "neutral")}
+        className={
+          stale || switching ? "neutral" : (analysis?.alert?.tone ?? "neutral")
+        }
       >
-        {stale ? (
+        {switching && loading ? (
+          "正在切换至 " + target + "…"
+        ) : switching && stale ? (
+          target + " 加载失败，点击刷新重试"
+        ) : stale ? (
           data ? (
             "行情更新失败，保留上次图表，暂停预警"
           ) : (
@@ -298,7 +387,48 @@ function App() {
           "正在获取行情…"
         )}
       </aside>
-      <div ref={node} className="chart" />
+      <div className="chart" aria-busy={loading}>
+        <div ref={node} className="chart-host" />
+        <canvas ref={snapshot} className="chart-snapshot" aria-hidden="true" />
+        {switching && (loading || stale) && (
+          <div className="chart-mask">
+            {loading ? (
+              <span className="loading-pill">正在加载 {target}</span>
+            ) : (
+              <button onClick={() => setRefresh((x) => x + 1)}>
+                {data ? "当前为上次行情 · " : ""}重试加载 {target}
+              </button>
+            )}
+          </div>
+        )}
+        <div
+          ref={dividers}
+          className="pane-controls"
+          role="group"
+          aria-label="副图"
+        >
+          <button
+            className="volume-toggle"
+            aria-expanded={volume}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => setVolume(!volume)}
+            title={volume ? "收起成交量" : "展开成交量"}
+          >
+            成交量
+          </button>
+          <button
+            className="macd-toggle"
+            aria-expanded={macd}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => setMacd(!macd)}
+            title={macd ? "收起 MACD" : "展开 MACD"}
+          >
+            MACD
+          </button>
+        </div>
+      </div>
       <footer>
         <span>
           {needsPermission ? "等待授权" : follow ? reason : "手动选股"} ·{" "}
@@ -308,6 +438,31 @@ function App() {
         </span>
         <span>{status}</span>
       </footer>
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        follow={follow}
+        setFollow={setFollow}
+        pin={pin}
+        setPin={setPin}
+        theme={theme}
+        setTheme={setTheme}
+        volume={volume}
+        setVolume={setVolume}
+        macd={macd}
+        setMacd={setMacd}
+        pen={pen}
+        setPen={setPen}
+        zone={zone}
+        setZone={setZone}
+        labels={labels}
+        setLabels={setLabels}
+        strict={strict}
+        setStrict={setStrict}
+        followReason={reason}
+        onLocateApp={() => permissionAction(true)}
+        onOpenAccessibility={() => permissionAction(false)}
+      />
     </main>
   );
 }
