@@ -61,33 +61,33 @@ pub(super) fn strict_czsc(raw: &[RawBar]) -> CZSC {
 pub(super) struct Analysis {
     pub(super) pivots: Vec<Point>,
     pub(super) zones: Vec<(Point, Point)>,
-    signals: Vec<Signal>,
-    alert: Option<Alert>,
-    provisional: bool,
+    pub(super) signals: Vec<Signal>,
+    pub(super) alert: Option<Alert>,
+    pub(super) provisional: bool,
 }
 #[derive(Serialize, Debug)]
-struct Signal {
-    point: Point,
-    kind: &'static str,
-    buy: bool,
+pub(super) struct Signal {
+    pub(super) point: Point,
+    pub(super) kind: String,
+    pub(super) buy: bool,
 }
 #[derive(Serialize)]
-struct Alert {
+pub(super) struct Alert {
     tag: &'static str,
     tone: &'static str,
     message: String,
 }
 
 #[derive(Clone, Copy)]
-struct Pivot {
-    i: usize,
-    price: f64,
-    top: bool,
+pub(super) struct Pivot {
+    pub(super) i: usize,
+    pub(super) price: f64,
+    pub(super) top: bool,
 }
-struct Zone {
-    start: usize,
-    low: f64,
-    high: f64,
+pub(super) struct Zone {
+    pub(super) start: usize,
+    pub(super) low: f64,
+    pub(super) high: f64,
 }
 
 fn signals(engine: &CZSC) -> Vec<Signal> {
@@ -118,7 +118,7 @@ fn signals(engine: &CZSC) -> Vec<Signal> {
             };
             out.push(Signal {
                 point: (bi.end_dt().timestamp_millis(), bi.fx_b.fx),
-                kind,
+                kind: kind.to_string(),
                 buy: kind.ends_with('买'),
             });
         }
@@ -191,6 +191,16 @@ fn divergence(h: &[f64], a: Pivot, b: Pivot, c: Pivot, d: Pivot, ratio: f64) -> 
     let (leaving, power) = force(c, d);
     leaving < amp * ratio || power < area * ratio
 }
+pub(super) fn build_alert(
+    bars: &[Candle],
+    p: &[Pivot],
+    z: Option<&Zone>,
+    h: &[f64],
+    s: &[Signal],
+) -> Option<Alert> {
+    alert(bars, p, z, h, s)
+}
+
 fn alert(bars: &[Candle], p: &[Pivot], z: Option<&Zone>, h: &[f64], s: &[Signal]) -> Option<Alert> {
     let b = bars.last()?;
     let price = b.close;
@@ -402,7 +412,7 @@ mod tests {
                     high: if buy { 22. } else { 31. },
                 };
                 let signals = first.map(|ts| Signal {
-                    kind: if buy { "一买" } else { "一卖" },
+                    kind: (if buy { "一买" } else { "一卖" }).into(),
                     point: (ts, mirror(15.)),
                     buy,
                 });

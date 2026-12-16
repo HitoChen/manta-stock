@@ -2,7 +2,8 @@ name: Desktop v2
 on:
   workflow_dispatch:
   push:
-    branches: [v2]
+    branches: [main, v2]
+    paths: ['desktop/**', 'Sources/Selection.swift', '.github/workflows/desktop.yml']
   pull_request:
     paths: ['desktop/**', 'Sources/Selection.swift', '.github/workflows/desktop.yml']
 permissions:
@@ -31,12 +32,18 @@ jobs:
       - if: runner.os == 'macOS'
         run: ../test.sh
       - if: runner.os == 'macOS'
-        run: npm run tauri build -- --debug --bundles app
+        run: npm run tauri build -- --bundles dmg
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MantaStock-macOS
+          path: desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
       - if: runner.os == 'Windows'
-        run: npm run tauri build -- --debug --bundles nsis
+        run: npm run tauri build -- --bundles nsis
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
-          name: MantaStock-Windows-x64-debug
-          path: desktop/src-tauri/target/debug/bundle/nsis/*.exe
+          name: MantaStock-Windows-x64
+          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error

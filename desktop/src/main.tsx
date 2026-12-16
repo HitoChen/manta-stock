@@ -76,6 +76,9 @@ function App() {
     [pen, setPen] = useState(true),
     [zone, setZone] = useState(true);
   const [strict, setStrict] = useState(localStorage.strict === "true");
+  const [engine, setEngine] = useState<"chanpy" | "czsc">(() =>
+    localStorage.engine === "czsc" ? "czsc" : "chanpy",
+  );
   const [labels, setLabels] = useState(localStorage.labels !== "false");
   const panes = useRef<ReturnType<typeof indicatorPanes> | null>(null);
   const dividers = useRef<HTMLDivElement>(null);
@@ -83,11 +86,19 @@ function App() {
   const [macd, setMacd] = useState(localStorage.macd !== "false");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [stale, setStale] = useState(false);
-  const analysis = strict ? data?.strict : data?.standard;
+  const analysis =
+    engine === "chanpy"
+      ? strict
+        ? data?.chanpy_strict
+        : data?.chanpy_standard
+      : strict
+        ? data?.strict
+        : data?.standard;
   useEffect(() => {
     localStorage.strict = String(strict);
+    localStorage.engine = engine;
     localStorage.labels = String(labels);
-  }, [strict, labels]);
+  }, [strict, engine, labels]);
   const [status, setStatus] = useState(""),
     [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -274,6 +285,15 @@ function App() {
           />
         </form>
         <span className="space" />
+        <select
+          aria-label="算法风格"
+          title="保守型（chan.py） / 积极型（CZSC）"
+          value={engine}
+          onChange={(e) => setEngine(e.target.value as "chanpy" | "czsc")}
+        >
+          <option value="chanpy">保守型</option>
+          <option value="czsc">积极型</option>
+        </select>
         <button onClick={() => setRefresh((x) => x + 1)}>刷新</button>
       </header>
       <section>
@@ -336,7 +356,11 @@ function App() {
           买卖点
         </button>
         <button
-          title="基于 CZSC 笔，要求至少 7 根原始 K 线且分型价格区间分离"
+          title={
+            engine === "chanpy"
+              ? "chan.py 严格笔（bi_strict=True）"
+              : "基于 CZSC 笔，要求至少 7 根原始 K 线且分型价格区间分离"
+          }
           aria-pressed={strict}
           onClick={() => setStrict(!strict)}
         >
@@ -432,8 +456,9 @@ function App() {
       <footer>
         <span>
           {needsPermission ? "等待授权" : follow ? reason : "手动选股"} ·{" "}
-          {data?.bars.length ?? 0} 根 · CZSC {analysis?.signals.length ?? 0}{" "}
-          个信号
+          {data?.bars.length ?? 0} 根 ·{" "}
+          {engine === "chanpy" ? "保守型 (chan.py)" : "积极型 (CZSC)"}{" "}
+          {analysis?.signals.length ?? 0} 个信号
           {labels && analysis?.provisional ? " · ? 未确认" : ""}
         </span>
         <span>{status}</span>
@@ -459,6 +484,8 @@ function App() {
         setLabels={setLabels}
         strict={strict}
         setStrict={setStrict}
+        engine={engine}
+        setEngine={setEngine}
         followReason={reason}
         onLocateApp={() => permissionAction(true)}
         onOpenAccessibility={() => permissionAction(false)}

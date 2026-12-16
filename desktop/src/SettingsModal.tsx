@@ -22,6 +22,8 @@ type Props = {
   setLabels: (v: boolean) => void;
   strict: boolean;
   setStrict: (v: boolean) => void;
+  engine: "chanpy" | "czsc";
+  setEngine: (v: "chanpy" | "czsc") => void;
   followReason: string;
   onLocateApp: () => void;
   onOpenAccessibility: () => void;
@@ -205,9 +207,38 @@ export function SettingsModal(p: Props) {
           <div className="settings-group">
             <h3>图表与缠论显示</h3>
             <div className="settings-card">
+              <div className="setting-row">
+                <div className="setting-meta">
+                  <span className="setting-title">算法风格</span>
+                  <span className="setting-desc">
+                    保守型严格按 chan.py 算法计算；积极型采用 CZSC 官方信号
+                  </span>
+                </div>
+                <div className="segmented" role="radiogroup" aria-label="算法风格">
+                  {[
+                    ["chanpy", "保守型"],
+                    ["czsc", "积极型"],
+                  ].map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      role="radio"
+                      aria-checked={p.engine === val}
+                      aria-pressed={p.engine === val}
+                      onClick={() => p.setEngine(val as "chanpy" | "czsc")}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <SwitchRow
                 title="严格笔模式"
-                desc="要求至少 7 根原始 K 线且顶底分型区间不重叠"
+                desc={
+                  p.engine === "chanpy"
+                    ? "开启后使用 chan.py 严格笔（bi_strict=True）"
+                    : "要求至少 7 根原始 K 线且顶底分型区间不重叠"
+                }
                 checked={p.strict}
                 onChange={p.setStrict}
               />

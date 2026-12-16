@@ -13,6 +13,8 @@ export type Series = {
   adjusted: boolean;
   standard: Analysis;
   strict: Analysis;
+  chanpy_standard: Analysis;
+  chanpy_strict: Analysis;
 };
 export type Analysis = {
   pivots: Point[];

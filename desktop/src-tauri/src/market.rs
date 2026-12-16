@@ -1,4 +1,5 @@
 mod chan;
+mod chanpy;
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use czsc_core::objects::{bar::RawBar, freq::Freq};
 use serde::Serialize;
@@ -21,6 +22,8 @@ pub struct Series {
     bars: Vec<Candle>,
     standard: chan::Analysis,
     strict: chan::Analysis,
+    chanpy_standard: chan::Analysis,
+    chanpy_strict: chan::Analysis,
     adjusted: bool,
 }
 
@@ -153,6 +156,8 @@ fn parse(data: &Value, code: &str, period: &str) -> Result<Series, String> {
         name: name.as_str().unwrap_or(code).into(),
         strict: chan::analyze(&bars, chan::strict_czsc(&raw)),
         standard: chan::analyze(&bars, czsc_core::analyze::CZSC::new(raw, bars.len(), 5)),
+        chanpy_standard: chanpy::analyze(&bars, false),
+        chanpy_strict: chanpy::analyze(&bars, true),
         bars,
         adjusted,
     })
