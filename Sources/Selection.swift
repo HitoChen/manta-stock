@@ -146,6 +146,16 @@ private func readSelection(pid: pid_t, profile: BrokerProfile) async -> (code: S
 
     func extractSymbolFromElement(_ e: AXUIElement, _ depth: Int) -> String? {
         if depth > 5 { return nil }
+        let role = attr(e, "AXRole") as? String
+        if role == "AXTable" || role == "AXOutline" {
+            if let row = (attr(e, "AXSelectedRows") as? [AXUIElement])?.first {
+                return extractSymbolFromElement(row, depth + 1)
+            }
+            return nil
+        }
+        if role == "AXList", let selected = (attr(e, "AXSelectedChildren") as? [AXUIElement])?.first {
+            return extractSymbolFromElement(selected, depth + 1)
+        }
         for key in ["AXValue", "AXTitle", "AXDescription"] {
             if let s = attr(e, key) as? String, let ticker = parse(s) {
                 return ticker
